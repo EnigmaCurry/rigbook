@@ -89,7 +89,7 @@
 
 {#if tags.length}
   <div class="tag-row">
-    <span class="row-label" title="Click a tag to show its section. Drag (or Alt+←/→) to reorder sections.">Tags</span>
+    <a class="row-label" href="#/settings/tags" title="Manage tags in Settings. Click a tag chip to show its section; drag (or Alt+←/→) to reorder.">Tags</a>
     <div class="chips" class:dragging={drag?.moved}>
       {#each shown as tag (tag.id)}
         <button
@@ -134,7 +134,13 @@
   .row-label {
     font-size: 0.8rem;
     color: var(--text-muted);
-    cursor: help;
+    text-decoration: none;
+  }
+  .row-label:hover,
+  .row-label:focus-visible {
+    color: var(--accent);
+    text-decoration: underline;
+    outline: none;
   }
 
   .chips {
