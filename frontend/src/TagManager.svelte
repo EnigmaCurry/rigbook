@@ -133,7 +133,7 @@
             {#if members.length === 0}
               <span class="hint">No stations.</span>
             {:else}
-              {#each members as m}<a href="https://www.qrz.com/db/{m.call}" target="_blank" rel="noopener" title={m.notes || m.call}>{m.call}</a>{/each}
+              {#each members as m}<a href="#/station/{encodeURIComponent(m.call)}" title={m.notes || `Open station page for ${m.call}`}>{m.call}</a>{/each}
             {/if}
           </div>
         {/if}

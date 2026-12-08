@@ -5,6 +5,9 @@
   import { tagColor, tagStyle } from "./tagColors.js";
 
   export let call = "";
+  // On the station page the callsign is already the subject; in the QSO form
+  // the labels need to say these belong to the station, not the QSO.
+  export let standalone = false;
 
   let station = null; // { call, exists, notes, tags: [{id, name, priority}] }
   let allTags = [];
@@ -198,7 +201,7 @@
   <!-- Stop input events reaching the QSO form so tag edits don't mark the QSO dirty -->
   <div class="station-row" on:input|stopPropagation>
     <div class="st-field">
-      <label for="station-tag-input">Tags for {base}</label>
+      <label for="station-tag-input">{standalone ? "Tags" : `Tags for ${base}`}</label>
       <div class="tag-box" class:focused={open}>
         {#each station.tags as t (t.id)}
           <span class="chip" style={tagStyle(t)} title={t.priority ? `${t.name} (priority tag)` : t.name}>
@@ -244,7 +247,7 @@
       </div>
     </div>
     <div class="st-field wide">
-      <label for="station-notes">Station notes (private, about {base} — not this QSO)</label>
+      <label for="station-notes">{standalone ? "Notes (private)" : `Station notes (private, about ${base} — not this QSO)`}</label>
       <input id="station-notes" type="text" bind:value={notes} on:blur={saveNotes} on:keydown={onNotesKeydown} autocomplete="off" />
     </div>
     {#if error}<span class="st-error">{error}</span>{/if}

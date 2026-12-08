@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from rigbook.db import Base, get_global_session, get_session
 from rigbook.normalize import base_callsign
 from rigbook.routes import spots as spots_routes
+from rigbook.routes.contacts import router as contacts_router
 from rigbook.routes.stations import stations_router, tags_router
 
 
@@ -30,6 +31,7 @@ def client(tmp_path):
     app.include_router(stations_router)
     app.include_router(tags_router)
     app.include_router(spots_routes.router)
+    app.include_router(contacts_router)
     app.dependency_overrides[get_session] = override_session
     app.dependency_overrides[get_global_session] = override_session
     with TestClient(app) as c:
@@ -421,3 +423,32 @@ def test_tag_color_validation(client, bad):
     tag = client.post("/api/tags", json={"name": "Y"}).json()
     r = client.patch(f"/api/tags/{tag['id']}", json={"color": bad})
     assert r.status_code == 400
+
+
+def _log(client, call, ts, freq="14045", mode="CW"):
+    r = client.post(
+        "/api/contacts/",
+        json={"call": call, "freq": freq, "mode": mode, "timestamp": ts},
+    )
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def test_station_contacts_match_base_call_newest_first(client):
+    _log(client, "WA7PGE", "2026-01-01T10:00:00Z")
+    _log(client, "WA7PGE/P", "2026-03-01T10:00:00Z")
+    _log(client, "VE3/WA7PGE", "2026-02-01T10:00:00Z")
+    _log(client, "WA7PGEX", "2026-04-01T10:00:00Z")  # different station
+    _log(client, "K7ABC", "2026-05-01T10:00:00Z")
+
+    r = client.get("/api/stations/wa7pge/contacts")
+    assert r.status_code == 200
+    assert [c["call"] for c in r.json()] == ["WA7PGE/P", "VE3/WA7PGE", "WA7PGE"]
+
+    # Asking with a portable call finds the same station
+    r = client.get("/api/stations/WA7PGE%2FP/contacts")
+    assert len(r.json()) == 3
+
+
+def test_station_contacts_empty(client):
+    assert client.get("/api/stations/N0XYZ/contacts").json() == []

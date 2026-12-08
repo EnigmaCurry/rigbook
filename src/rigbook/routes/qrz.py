@@ -157,6 +157,20 @@ async def _fetch_callsign(callsign: str, username: str, api_key: str) -> dict | 
                     "state": get("state"),
                     "country": get("country"),
                     "grid": get("grid"),
+                    # Extra detail for the station page
+                    "nickname": get("nickname"),
+                    "county": get("county"),
+                    "license_class": get("class"),
+                    "image": get("image"),
+                    "email": get("email"),
+                    "url": get("url"),
+                    "qsl_manager": get("qslmgr"),
+                    "lotw": get("lotw") == "1",
+                    "eqsl": get("eqsl") == "1",
+                    "mail_qsl": get("mqsl") == "1",
+                    "license_effective": get("efdate"),
+                    "license_expires": get("expdate"),
+                    "aliases": get("aliases"),
                 }
                 if dxcc_code is not None:
                     try:
@@ -180,22 +194,26 @@ async def qrz_lookup(
     callsign: str,
     session: AsyncSession = Depends(get_session),
     gdb: AsyncSession = Depends(get_global_session),
+    refresh: bool = False,
 ):
+    """Look up a callsign on QRZ (cached 7 days). ``refresh`` bypasses the cache."""
     call_upper = callsign.upper().strip()
 
     # Check DB cache (fast path, no lock needed)
-    cached = await _get_cached(call_upper, gdb)
-    if cached:
-        return cached
+    if not refresh:
+        cached = await _get_cached(call_upper, gdb)
+        if cached:
+            return cached
 
     # Serialize concurrent fetches for the same callsign
     if call_upper not in _call_locks:
         _call_locks[call_upper] = asyncio.Lock()
     async with _call_locks[call_upper]:
         # Re-check cache after acquiring lock
-        cached = await _get_cached(call_upper, gdb)
-        if cached:
-            return cached
+        if not refresh:
+            cached = await _get_cached(call_upper, gdb)
+            if cached:
+                return cached
 
         username, api_key = await _get_credentials(session)
         if not username:

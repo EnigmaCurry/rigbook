@@ -13,8 +13,9 @@ from pydantic import BaseModel
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from rigbook.db import Station, StationTag, Tag, get_session
+from rigbook.db import Contact, Station, StationTag, Tag, get_session
 from rigbook.normalize import base_callsign
+from rigbook.routes.contacts import ContactResponse
 
 stations_router = APIRouter(prefix="/api/stations", tags=["stations"])
 tags_router = APIRouter(prefix="/api/tags", tags=["tags"])
@@ -199,6 +200,22 @@ async def get_priority_calls(session: AsyncSession = Depends(get_session)):
 @stations_router.get("/{call:path}/tags")
 async def get_station_tags(call: str, session: AsyncSession = Depends(get_session)):
     return (await _station_dict(_require_call(call), session))["tags"]
+
+
+@stations_router.get("/{call:path}/contacts", response_model=list[ContactResponse])
+async def get_station_contacts(call: str, session: AsyncSession = Depends(get_session)):
+    """All QSOs with this station, newest first.
+
+    Matches on base callsign, so W1ABC/P and VE3/W1ABC count as W1ABC.
+    """
+    base = _require_call(call)
+    # Narrow in SQL with a substring match, then confirm the base call in Python
+    rows = await session.execute(
+        select(Contact)
+        .where(Contact.call.ilike(f"%{base}%"))
+        .order_by(Contact.timestamp.desc())
+    )
+    return [c for c in rows.scalars().all() if base_callsign(c.call) == base]
 
 
 class StationTagAdd(BaseModel):
