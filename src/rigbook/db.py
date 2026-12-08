@@ -255,6 +255,8 @@ class Tag(Base):
     )
     priority: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     description: Mapped[str | None] = mapped_column(String, nullable=True)
+    # "#rrggbb" override; NULL means the UI derives a color from the name
+    color: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime, default=lambda: datetime.now(timezone.utc)
     )

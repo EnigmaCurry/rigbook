@@ -2,6 +2,7 @@
   // Tags and notes that belong to a station (callsign), not to a single QSO.
   // Changes save immediately; they are independent of the QSO form's Save.
   import { onDestroy } from "svelte";
+  import { tagColor, tagStyle } from "./tagColors.js";
 
   export let call = "";
 
@@ -83,10 +84,10 @@
         return a.name.localeCompare(b.name);
       })
       .slice(0, 8)
-      .map(t => ({ name: t.name, priority: t.priority, create: false }));
+      .map(t => ({ name: t.name, priority: t.priority, color: t.color, create: false }));
     const exists = tags.some(t => t.name.toLowerCase() === ql);
     if (q && !exists && !q.includes("/") && q.length <= 40) {
-      list.push({ name: q, priority: true, create: true });
+      list.push({ name: q, priority: true, color: null, create: true });
     }
     return list;
   }
@@ -200,7 +201,7 @@
       <label for="station-tag-input">Tags for {base}</label>
       <div class="tag-box" class:focused={open}>
         {#each station.tags as t (t.id)}
-          <span class="chip" class:priority={t.priority} title={t.priority ? `${t.name} (priority tag)` : t.name}>
+          <span class="chip" style={tagStyle(t)} title={t.priority ? `${t.name} (priority tag)` : t.name}>
             {#if t.priority}<span class="star" aria-hidden="true">★</span>{/if}{t.name}
             <button type="button" class="chip-x" on:click={() => removeTag(t.name)} aria-label="Remove tag {t.name}" title="Remove tag">×</button>
           </span>
@@ -229,6 +230,7 @@
                   on:mousedown|preventDefault={() => addTag(s)}
                   on:mouseenter={() => { highlight = i; }}
                 >
+                  <span class="dot" style="background: {tagColor(s)}" aria-hidden="true"></span>
                   {#if s.create}
                     Create priority tag <strong>{s.name}</strong>
                   {:else}
@@ -335,11 +337,6 @@
     border: 1px solid var(--border);
     white-space: nowrap;
   }
-  .chip.priority {
-    background: var(--accent);
-    color: var(--accent-text, var(--bg));
-    border-color: var(--accent);
-  }
   .star {
     margin-right: 0.15rem;
   }
@@ -375,6 +372,14 @@
     border: 1px solid var(--border);
     border-radius: 3px;
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+  }
+  .dot {
+    display: inline-block;
+    width: 0.6rem;
+    height: 0.6rem;
+    border-radius: 50%;
+    margin-right: 0.4rem;
+    vertical-align: baseline;
   }
   .suggestions li {
     padding: 0.3rem 0.6rem;

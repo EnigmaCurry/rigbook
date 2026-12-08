@@ -1,6 +1,7 @@
 <script>
   // Create, rename, prioritize and delete station tags; see who carries each.
   import { onMount } from "svelte";
+  import { tagStyle } from "./tagColors.js";
 
   let tags = [];
   let loaded = false;
@@ -118,7 +119,7 @@
             <!-- svelte-ignore a11y-autofocus -->
             <input class="rename" type="text" bind:value={editName} maxlength="40" autofocus on:keydown={e => onRenameKeydown(e, tag)} on:blur={() => commitRename(tag)} aria-label="Rename tag {tag.name}" />
           {:else}
-            <button type="button" class="link name" on:click={() => startRename(tag)} title="Rename">{tag.name}</button>
+            <button type="button" class="link name" on:click={() => startRename(tag)} title="Rename"><span class="chip" style={tagStyle(tag)}>{tag.name}</span></button>
           {/if}
           <button type="button" class="link count" on:click={() => toggleMembers(tag)} aria-expanded={expandedId === tag.id}>
             {tag.count} station{tag.count === 1 ? "" : "s"}
@@ -229,6 +230,17 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .chip {
+    display: inline-block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    vertical-align: middle;
+    padding: 0.05rem 0.55rem;
+    border-radius: 999px;
+    font-size: 0.8rem;
+    border: 1px solid transparent;
   }
   .rename {
     flex: 1;

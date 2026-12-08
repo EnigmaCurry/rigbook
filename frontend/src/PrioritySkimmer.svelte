@@ -3,6 +3,7 @@
   import { onMount, onDestroy, createEventDispatcher } from "svelte";
   import { bandColor, bandTextColor } from "./bandColors.js";
   import { locationStr, timeAgo } from "./qrzLookup.js";
+  import { tagStyle } from "./tagColors.js";
   import Icon from "@iconify/svelte";
   import iconTree from "@iconify-icons/twemoji/evergreen-tree";
 
@@ -18,6 +19,7 @@
   let seenKeys = new Set();
   let newKeys = new Set();
   let workedToday = new Set();
+  let tagsByName = {}; // lowercased name -> {name, color} for color overrides
 
   const BAND_RANGES = {
     "160m": [1800, 2000], "80m": [3500, 4000], "60m": [5330, 5410],
@@ -97,6 +99,16 @@
     } catch {}
   }
 
+  async function fetchTags() {
+    try {
+      const res = await fetch("/api/tags");
+      if (!res.ok) return;
+      const map = {};
+      for (const t of await res.json()) map[t.name.toLowerCase()] = t;
+      tagsByName = map;
+    } catch {}
+  }
+
   function addQso(s) {
     if (s.pota) {
       dispatch("addqso", {
@@ -114,6 +126,7 @@
   }
 
   export function refresh() {
+    fetchTags();
     fetchSpots();
     fetchWorkedToday();
   }
@@ -156,7 +169,7 @@
             <span class="badge band" style="background: {bandColor(spot.band)}; color: {bandTextColor(spot.band)}">{spot.band || "?"}</span>
           </div>
           <div class="tags">
-            {#each spot.tags as t}<span class="chip">★ {t}</span>{/each}
+            {#each spot.tags as t}<span class="chip" style={tagStyle(tagsByName[t.toLowerCase()] || t)}>★ {t}</span>{/each}
           </div>
           <div class="card-body">
             <!-- svelte-ignore a11y-click-events-have-key-events -->
@@ -263,8 +276,6 @@
     border-radius: 999px;
     font-size: 0.7rem;
     font-weight: bold;
-    background: var(--accent);
-    color: var(--accent-text);
   }
 
   .card-body {

@@ -5,6 +5,7 @@ which is one row per QSO. Tags are attached to stations; tags marked
 ``priority`` drive the Priority section of the Hunting page.
 """
 
+import re
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -33,6 +34,19 @@ def _clean_tag_name(name: str) -> str:
     return cleaned
 
 
+_HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def _clean_color(color: str | None) -> str | None:
+    """Validate a "#rrggbb" color. Empty string clears the override."""
+    if color is None or not color.strip():
+        return None
+    color = color.strip()
+    if not _HEX_COLOR.match(color):
+        raise HTTPException(status_code=400, detail="Color must be #rrggbb")
+    return color.lower()
+
+
 def _require_call(call: str) -> str:
     base = base_callsign(call)
     if not base:
@@ -46,6 +60,7 @@ def _tag_dict(tag: Tag, count: int | None = None) -> dict:
         "name": tag.name,
         "priority": bool(tag.priority),
         "description": tag.description or "",
+        "color": tag.color,
     }
     if count is not None:
         d["count"] = count
@@ -306,6 +321,7 @@ class TagCreate(BaseModel):
     name: str
     priority: bool = False
     description: str | None = None
+    color: str | None = None
 
 
 @tags_router.post("")
@@ -317,6 +333,7 @@ async def create_tag(body: TagCreate, session: AsyncSession = Depends(get_sessio
         name=name,
         priority=1 if body.priority else 0,
         description=(body.description or "").strip() or None,
+        color=_clean_color(body.color),
     )
     session.add(tag)
     await session.commit()
@@ -324,9 +341,12 @@ async def create_tag(body: TagCreate, session: AsyncSession = Depends(get_sessio
 
 
 class TagUpdate(BaseModel):
+    """Fields left out are unchanged; send ``color: ""`` to clear an override."""
+
     name: str | None = None
     priority: bool | None = None
     description: str | None = None
+    color: str | None = None
 
 
 @tags_router.patch("/{tag_id}")
@@ -346,6 +366,8 @@ async def update_tag(
         tag.priority = 1 if body.priority else 0
     if body.description is not None:
         tag.description = body.description.strip() or None
+    if body.color is not None:
+        tag.color = _clean_color(body.color)
     await session.commit()
     count = (
         await session.execute(select(func.count()).where(StationTag.tag_id == tag.id))

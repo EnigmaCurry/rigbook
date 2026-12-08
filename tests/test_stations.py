@@ -91,6 +91,7 @@ def test_tag_station_creating_priority_tag(client):
             "name": "LICW",
             "priority": True,
             "description": "",
+            "color": None,
             "count": 1,
         }
     ]
@@ -391,3 +392,32 @@ def test_priority_skimmer_does_not_merge_different_modes(client, monkeypatch):
     ]
     rbn = next(s for s in spots if s["source"] == "RBN")
     assert rbn["pota"] is None
+
+
+def test_tag_color_override_set_and_clear(client):
+    tag = client.post("/api/tags", json={"name": "LICW", "color": "#FF8800"}).json()
+    assert tag["color"] == "#ff8800"
+
+    # Omitting color leaves it unchanged
+    r = client.patch(f"/api/tags/{tag['id']}", json={"priority": True})
+    assert r.json()["color"] == "#ff8800"
+
+    r = client.patch(f"/api/tags/{tag['id']}", json={"color": "#00aa55"})
+    assert r.json()["color"] == "#00aa55"
+
+    # Empty string clears back to the derived color
+    r = client.patch(f"/api/tags/{tag['id']}", json={"color": ""})
+    assert r.json()["color"] is None
+
+    # Station views carry the color too
+    client.patch(f"/api/tags/{tag['id']}", json={"color": "#123456"})
+    client.post("/api/stations/WA7PGE/tags", json={"name": "LICW"})
+    assert client.get("/api/stations/WA7PGE").json()["tags"][0]["color"] == "#123456"
+
+
+@pytest.mark.parametrize("bad", ["red", "#fff", "#12345g", "123456", "#1234567"])
+def test_tag_color_validation(client, bad):
+    assert client.post("/api/tags", json={"name": "X", "color": bad}).status_code == 400
+    tag = client.post("/api/tags", json={"name": "Y"}).json()
+    r = client.patch(f"/api/tags/{tag['id']}", json={"color": bad})
+    assert r.status_code == 400
