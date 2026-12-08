@@ -452,3 +452,56 @@ def test_station_contacts_match_base_call_newest_first(client):
 
 def test_station_contacts_empty(client):
     assert client.get("/api/stations/N0XYZ/contacts").json() == []
+
+
+def test_station_contacts_include_qrz_aliases(client, monkeypatch):
+    from rigbook.routes import stations as stations_routes
+
+    async def fake_aliases(base, session, gdb):
+        return {"WA7PGE": {"KK7QVJ", "WN7PGE"}}.get(base, set())
+
+    monkeypatch.setattr(stations_routes, "qrz_alias_calls", fake_aliases)
+    _log(client, "WA7PGE", "2026-03-01T10:00:00Z")
+    _log(client, "KK7QVJ", "2025-01-01T10:00:00Z")
+    _log(client, "KK7QVJ/P", "2025-02-01T10:00:00Z")
+    _log(client, "KK7QV", "2025-03-01T10:00:00Z")  # unrelated, substring of alias
+
+    calls = [c["call"] for c in client.get("/api/stations/WA7PGE/contacts").json()]
+    assert calls == ["WA7PGE", "KK7QVJ/P", "KK7QVJ"]
+
+    calls = [
+        c["call"]
+        for c in client.get("/api/stations/WA7PGE/contacts?aliases=false").json()
+    ]
+    assert calls == ["WA7PGE"]
+
+
+@pytest.mark.asyncio
+async def test_qrz_alias_calls_parses_record(monkeypatch):
+    from rigbook.routes import qrz as qrz_routes
+    from rigbook.routes.stations import qrz_alias_calls
+
+    async def fake_lookup(call, session, gdb):
+        # Looking up an old call returns the operator's current record
+        return {"call": "WA7PGE", "aliases": "WN7PGE, KK7QVJ/P,,"}
+
+    monkeypatch.setattr(qrz_routes, "qrz_lookup", fake_lookup)
+    assert await qrz_alias_calls("KK7QVJ", None, None) == {"WA7PGE", "WN7PGE"}
+    assert await qrz_alias_calls("WA7PGE", None, None) == {"WN7PGE", "KK7QVJ"}
+
+
+@pytest.mark.asyncio
+async def test_qrz_alias_calls_is_best_effort(monkeypatch):
+    from rigbook.routes import qrz as qrz_routes
+    from rigbook.routes.stations import qrz_alias_calls
+
+    async def not_configured(call, session, gdb):
+        return {"error": "Set QRZ Password in Settings"}
+
+    async def boom(call, session, gdb):
+        raise RuntimeError("network down")
+
+    monkeypatch.setattr(qrz_routes, "qrz_lookup", not_configured)
+    assert await qrz_alias_calls("WA7PGE", None, None) == set()
+    monkeypatch.setattr(qrz_routes, "qrz_lookup", boom)
+    assert await qrz_alias_calls("WA7PGE", None, None) == set()

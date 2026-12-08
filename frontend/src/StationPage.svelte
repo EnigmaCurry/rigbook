@@ -128,6 +128,10 @@
     return /^https?:\/\//i.test(u) ? u : `https://${u}`;
   }
 
+  // QRZ may file this call under the operator's current callsign
+  $: qrzCall = qrz?.call ? baseCall(qrz.call) : "";
+  $: movedTo = qrzCall && qrzCall !== base ? qrzCall : "";
+
   $: location = qrz ? [qrz.qth, qrz.county ? `${qrz.county} Co.` : "", qrz.state, qrz.country].filter(Boolean).join(", ") : "";
   $: qslMethods = qrz ? [qrz.lotw && "LoTW", qrz.eqsl && "eQSL", qrz.mail_qsl && "Paper"].filter(Boolean) : [];
 </script>
@@ -141,12 +145,20 @@
       {/if}
     </div>
     <div class="head-actions">
-      <button type="button" class="btn-small" on:click={() => loadQrz(base, true)} disabled={qrzLoading} title="Fetch fresh data from QRZ (ignores the 7-day cache)">
+      <button type="button" class="btn-small" on:click={async () => { await loadQrz(base, true); loadContacts(base); }} disabled={qrzLoading} title="Fetch fresh data from QRZ (ignores the 7-day cache)">
         {qrzLoading ? "Loading…" : "Refresh QRZ"}
       </button>
       <a class="ext" href="https://www.qrz.com/db/{base}" target="_blank" rel="noopener">QRZ.com ↗</a>
     </div>
   </header>
+
+  {#if movedTo}
+    <p class="banner">
+      QRZ lists {base} under <strong>{movedTo}</strong>. Tags and notes are kept per callsign;
+      <a href="#/station/{encodeURIComponent(movedTo)}">open {movedTo}</a> for the current station.
+      QSOs under both calls are shown below either way.
+    </p>
+  {/if}
 
   <div class="top-grid">
     <section class="card qrz-card">
@@ -208,7 +220,7 @@
           <dd class="badges">{#each bandsWorked as b}<span class="badge" style="background: {bandColor(b)}; color: {bandTextColor(b)}">{b}</span>{/each}</dd>
           <dt>Modes</dt><dd>{modesWorked.join(", ")}</dd>
           {#if parksWorked.length}<dt>Parks</dt><dd>{parksWorked.join(", ")}</dd>{/if}
-          {#if callsUsed.length}<dt>Also as</dt><dd>{callsUsed.join(", ")}</dd>{/if}
+          {#if callsUsed.length}<dt>Logged as</dt><dd>{callsUsed.join(", ")}</dd>{/if}
         </dl>
       {/if}
     </section>
@@ -237,7 +249,7 @@
               {@const band = freqToBand(c.freq)}
               <tr tabindex="0" on:click={() => dispatch("editcontact", c.id)} on:keydown={e => { if (e.key === "Enter") dispatch("editcontact", c.id); }} title="Edit this QSO">
                 <td class="nowrap">{utc(c.timestamp)}</td>
-                <td class="nowrap">{c.call}</td>
+                <td class="nowrap">{c.call}{#if baseCall(c.call) !== base}<span class="alias-mark" title="Logged under {baseCall(c.call)}, which QRZ lists as the same operator"> alias</span>{/if}</td>
                 <td>{#if band}<span class="badge" style="background: {bandColor(band)}; color: {bandTextColor(band)}">{band}</span>{/if}</td>
                 <td class="num">{formatFreq(c.freq)}</td>
                 <td>{c.mode || ""}</td>
@@ -439,6 +451,23 @@
   }
   .text {
     min-width: 12rem;
+  }
+  .banner {
+    background: var(--bg-card);
+    border: 1px solid var(--accent);
+    border-radius: 4px;
+    padding: 0.5rem 0.75rem;
+    margin: 0 0 0.75rem;
+    font-size: 0.85rem;
+    color: var(--text);
+  }
+  .banner a {
+    color: var(--accent);
+  }
+  .alias-mark {
+    color: var(--text-muted);
+    font-size: 0.7rem;
+    font-style: italic;
   }
   .note {
     color: var(--text-muted);
