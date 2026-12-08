@@ -18,9 +18,13 @@
   export let paused = false;
   /** Enabled tags in section order: [{id, name, color}, ...] */
   export let sections = [];
+  /** Every tag (spots are fetched for all of them so off chips get counts too) */
+  export let allTags = [];
   /** Leave tagged stations who are activating a park to the POTA list */
   export let deprioritizePota = false;
-  /** Out: live spot count per tag id, for the Hunting tag chips */
+  /** Out: live spot count per tag id, for the Hunting tag chips. For an
+   *  enabled tag it's what its section shows; for a disabled one, how many
+   *  spots carry the tag (after the band/mode/POTA filters). */
   export let counts = {};
 
   let spots = [];
@@ -69,15 +73,33 @@
 
   // Group into sections: each spot goes to the first enabled tag (in the
   // user's order) that its station carries.
-  $: grouped = group(spots, sections, deprioritizePota && potaEnabled, filterMode);
-  $: counts = Object.fromEntries(grouped.map(g => [g.tag.id, g.spots.length]));
+  $: dropActivators = deprioritizePota && potaEnabled;
+  $: grouped = group(spots, sections, dropActivators, filterMode);
+  $: counts = countAll(spots, allTags, grouped, dropActivators, filterMode);
+
+  function visible(s, dropActs, mode) {
+    if (dropActs && s.on_pota) return false;
+    if (mode && normalizeMode(s.mode) !== normalizeMode(mode)) return false;
+    return true;
+  }
+
+  function countAll(all, tags, groups, dropActs, mode) {
+    const out = {};
+    for (const t of tags) out[t.id] = 0;
+    for (const s of all) {
+      if (!visible(s, dropActs, mode)) continue;
+      for (const t of s.tags || []) if (t.id in out) out[t.id]++;
+    }
+    // Enabled tags: match what their section actually shows (deduplicated)
+    for (const g of groups) out[g.tag.id] = g.spots.length;
+    return out;
+  }
 
   function group(all, secs, dropActivators, mode) {
     const out = secs.map(tag => ({ tag, spots: [] }));
     const index = new Map(secs.map((t, i) => [t.id, i]));
     for (const s of all) {
-      if (dropActivators && s.on_pota) continue;
-      if (mode && normalizeMode(s.mode) !== normalizeMode(mode)) continue;
+      if (!visible(s, dropActivators, mode)) continue;
       let best = Infinity;
       for (const t of s.tags || []) {
         const i = index.get(t.id);
@@ -92,10 +114,10 @@
   $: if (workedToday) { spots = [...spots]; }
 
   async function fetchSpots() {
-    if (!sections.length) { spots = []; return; }
+    if (!allTags.length) { spots = []; return; }
     try {
       const params = new URLSearchParams();
-      for (const t of sections) params.append("tag", t.id);
+      for (const t of allTags) params.append("tag", t.id);
       if (filterBands.size > 0) params.set("band", [...filterBands].join(","));
       if (!potaEnabled) params.set("pota", "false");
       const res = await fetch(`/api/spots/tagged?${params}`);
@@ -149,11 +171,11 @@
     fetchWorkedToday();
   }
 
-  // Re-fetch when the band filter, POTA setting or set of enabled tags
-  // changes (reordering sections only regroups; no fetch needed)
-  let prevKey = fetchKey(filterBands, potaEnabled, sections);
+  // Re-fetch when the band filter, POTA setting or set of tags changes
+  // (toggling or reordering sections only regroups; no fetch needed)
+  let prevKey = fetchKey(filterBands, potaEnabled, allTags);
   $: {
-    const key = fetchKey(filterBands, potaEnabled, sections);
+    const key = fetchKey(filterBands, potaEnabled, allTags);
     if (key !== prevKey) {
       prevKey = key;
       fetchSpots();

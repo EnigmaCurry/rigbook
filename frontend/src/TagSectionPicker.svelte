@@ -2,7 +2,7 @@
   // Tag chips on the Hunting page: click to show/hide a tag's section,
   // drag (mouse or touch) or Alt+Arrow to reorder sections.
   import { createEventDispatcher } from "svelte";
-  import { tagStyle } from "./tagColors.js";
+  import { tagColor, tagStyle } from "./tagColors.js";
 
   /** All tags in section order: [{id, name, color}, ...] */
   export let tags = [];
@@ -95,10 +95,10 @@
           class="tag-chip"
           class:on={enabledIds.has(tag.id)}
           class:lifted={drag?.moved && drag.id === tag.id}
-          style={tagStyle(tag)}
+          style={enabledIds.has(tag.id) ? tagStyle(tag) : `border-color: ${tagColor(tag)};`}
           data-tag-id={tag.id}
           aria-pressed={enabledIds.has(tag.id)}
-          title="{enabledIds.has(tag.id) ? 'Hide' : 'Show'} {tag.name} section · drag to reorder"
+          title="{enabledIds.has(tag.id) ? 'Showing' : 'Hidden'}: {tag.name} ({counts[tag.id] || 0} live) · click to {enabledIds.has(tag.id) ? 'hide' : 'show'}, drag to reorder"
           on:click={() => onClick(tag)}
           on:keydown={e => onKeydown(e, tag)}
           on:pointerdown={e => onPointerDown(e, tag)}
@@ -106,7 +106,7 @@
           on:pointerup={onPointerUp}
           on:pointercancel={onPointerCancel}
         >
-          {tag.name}{#if enabledIds.has(tag.id) && counts[tag.id]}<span class="count">{counts[tag.id]}</span>{/if}
+          {#if enabledIds.has(tag.id)}<span class="check" aria-hidden="true">✓</span>{/if}{tag.name}<span class="count" class:zero={!counts[tag.id]}>{counts[tag.id] || 0}</span>
         </button>
       {/each}
     </div>
@@ -148,25 +148,25 @@
     gap: 0.3rem;
     padding: 0.15rem 0.6rem;
     border-radius: 999px;
-    border: 2px solid transparent;
+    /* Off: outline in the tag's color (set inline), no fill, muted text.
+       On: filled with the tag's color (set inline) plus a check mark. */
+    border: 2px solid var(--border-input);
+    background: transparent;
+    color: var(--text-muted);
     font-family: inherit;
     font-size: 0.8rem;
     font-weight: bold;
     cursor: pointer;
     user-select: none;
     touch-action: none; /* let pointer events drive dragging on touch screens */
-    opacity: 0.35;
-    transition: opacity 0.15s, transform 0.1s;
+    transition: transform 0.1s, background 0.15s;
   }
-  .tag-chip.on {
-    opacity: 1;
-    border-color: var(--accent, #fff);
+  .tag-chip:not(.on):hover {
+    color: var(--text);
+    background: var(--row-hover, rgba(127, 127, 127, 0.15));
   }
-  .tag-chip:hover {
-    opacity: 0.75;
-  }
-  .tag-chip.on:hover {
-    opacity: 1;
+  .check {
+    margin-right: -0.1rem;
   }
   .tag-chip:focus-visible {
     outline: 2px solid var(--accent);
@@ -177,7 +177,6 @@
   }
   .tag-chip.lifted {
     transform: scale(1.08);
-    opacity: 1;
     box-shadow: 0 3px 10px rgba(0, 0, 0, 0.4);
   }
 
@@ -186,6 +185,12 @@
     padding: 0 0.3rem;
     border-radius: 999px;
     background: rgba(0, 0, 0, 0.25);
+  }
+  .tag-chip:not(.on) .count {
+    background: rgba(127, 127, 127, 0.2);
+  }
+  .count.zero {
+    opacity: 0.6;
   }
 
   .pota-toggle {

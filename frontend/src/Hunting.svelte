@@ -491,7 +491,7 @@
   {/if}
 
   {#if spotsEnabled || potaEnabled}
-    <TagSkimmers bind:this={tagSkimmers} bind:counts={tagCounts} sections={enabledSections} {deprioritizePota} filterMode={filterMode} filterBands={filterBands} {potaEnabled} {paused} on:tune on:addqso on:openstation />
+    <TagSkimmers bind:this={tagSkimmers} bind:counts={tagCounts} sections={enabledSections} allTags={orderedTags} {deprioritizePota} filterMode={filterMode} filterBands={filterBands} {potaEnabled} {paused} on:tune on:addqso on:openstation />
   {/if}
 
   {#if skccSkimmerEnabled && spotsEnabled}
