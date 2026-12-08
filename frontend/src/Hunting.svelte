@@ -6,6 +6,7 @@
   import ParkDetail from "./ParkDetail.svelte";
   import SkccSkimmer from "./SkccSkimmer.svelte";
   import PrioritySkimmer from "./PrioritySkimmer.svelte";
+  import CardCall from "./CardCall.svelte";
   import Icon from "@iconify/svelte";
   import iconPause from "@iconify-icons/twemoji/pause-button";
   import iconPlay from "@iconify-icons/twemoji/play-button";
@@ -405,11 +406,11 @@
   </div>
 
   {#if spotsEnabled || potaEnabled}
-    <PrioritySkimmer bind:this={prioritySkimmer} filterMode={filterMode} filterBands={filterBands} {potaEnabled} {paused} on:tune on:addqso />
+    <PrioritySkimmer bind:this={prioritySkimmer} filterMode={filterMode} filterBands={filterBands} {potaEnabled} {paused} on:tune on:addqso on:openstation />
   {/if}
 
   {#if skccSkimmerEnabled && spotsEnabled}
-    <SkccSkimmer filterMode={filterMode} filterBands={filterBands} workedTodayKeys={workedTodayCwKeys} {potaEnabled} {paused} on:tune on:addqso />
+    <SkccSkimmer filterMode={filterMode} filterBands={filterBands} workedTodayKeys={workedTodayCwKeys} {potaEnabled} {paused} on:tune on:addqso on:openstation />
   {/if}
 
   {#if potaEnabled}
@@ -426,13 +427,9 @@
       {#each filteredSpots as spot}
         <div class="card" class:new-spot={newSpotKeys.has(spotKey(spot))} class:worked={workedTodayKeys && isWorkedToday(spot)}>
           <div class="card-header">
-            {#if workedTodayKeys && isWorkedToday(spot)}
-              <span class="activator worked-call" title="Already worked today">{spot.activator}</span>
-            {:else}
-              <!-- svelte-ignore a11y-click-events-have-key-events -->
-              <!-- svelte-ignore a11y-no-static-element-interactions -->
-              <span class="activator clickable" on:click={() => addQsoFromSpot(spot)} title="Add QSO">{spot.activator}</span>
-            {/if}
+            <span class="activator" class:worked-call={workedTodayKeys && isWorkedToday(spot)}>
+              <CardCall call={spot.activator} worked={workedTodayKeys && isWorkedToday(spot)} on:open={e => dispatch("openstation", e.detail)} on:add={() => addQsoFromSpot(spot)} />
+            </span>
             <span class="badge mode">{spot.mode || "?"}</span>
             <span class="badge band" style="background: {bandColor(freqToBand(spot.frequency))}; color: {bandTextColor(freqToBand(spot.frequency))}">{freqToBand(spot.frequency) || "?"}</span>
             {#if myCallCounts[spot.activator]}<span class="call-count" title="{callCountTitle(myCallCounts[spot.activator], spot.activator)}">{callCountEmoji(myCallCounts[spot.activator])}</span>{/if}
@@ -626,13 +623,6 @@
     font-size: 1rem;
   }
 
-  .activator.clickable {
-    cursor: pointer;
-  }
-
-  .activator.clickable:hover {
-    text-decoration: underline;
-  }
 
 
   .clickable {

@@ -5,6 +5,7 @@
   import { locationStr, timeAgo } from "./qrzLookup.js";
   import { tagStyle } from "./tagColors.js";
   import Icon from "@iconify/svelte";
+  import CardCall from "./CardCall.svelte";
   import iconTree from "@iconify-icons/twemoji/evergreen-tree";
 
   const dispatch = createEventDispatcher();
@@ -158,13 +159,9 @@
       {#each visibleSpots as spot (`${spot.callsign}|${spot.band}|${spot.mode}|${spot.source}`)}
         <div class="card" class:new-spot={newKeys.has(spotKey(spot))} class:worked={isWorked(spot)}>
           <div class="card-header">
-            {#if isWorked(spot)}
-              <span class="callsign worked-call" title="Already worked today on this band/mode">{spot.callsign}{#if spot.pota} <Icon icon={iconTree} width={14} inline={true} />{/if}</span>
-            {:else}
-              <!-- svelte-ignore a11y-click-events-have-key-events -->
-              <!-- svelte-ignore a11y-no-static-element-interactions -->
-              <span class="callsign clickable" on:click={() => addQso(spot)} title="Add QSO">{spot.callsign}{#if spot.pota} <Icon icon={iconTree} width={14} inline={true} />{/if}</span>
-            {/if}
+            <span class="callsign" class:worked-call={isWorked(spot)}>
+              <CardCall call={spot.callsign} worked={isWorked(spot)} on:open={e => dispatch("openstation", e.detail)} on:add={() => addQso(spot)}>{#if spot.pota} <Icon icon={iconTree} width={14} inline={true} />{/if}</CardCall>
+            </span>
             <span class="badge mode">{spot.mode || "?"}</span>
             <span class="badge band" style="background: {bandColor(spot.band)}; color: {bandTextColor(spot.band)}">{spot.band || "?"}</span>
           </div>
