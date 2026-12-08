@@ -243,8 +243,8 @@ class Station(Base):
 class Tag(Base):
     """A label that can be attached to stations (e.g. a club like LICW).
 
-    Priority tags surface their stations in the Priority section of the
-    Hunting page, above the SKCC and POTA skimmers.
+    On the Hunting page each tag can be turned on as its own section of
+    live spots (see the ``hunting_tag_sections`` setting).
     """
 
     __tablename__ = "tags"
@@ -253,6 +253,8 @@ class Tag(Base):
     name: Mapped[str] = mapped_column(
         String(collation="NOCASE"), unique=True, nullable=False
     )
+    # Unused: superseded by per-tag Hunting sections. Kept because existing
+    # databases have it as NOT NULL without a server default.
     priority: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     description: Mapped[str | None] = mapped_column(String, nullable=True)
     # "#rrggbb" override; NULL means the UI derives a color from the name

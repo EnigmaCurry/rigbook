@@ -1,8 +1,8 @@
 """Per-callsign station records: tags and notes.
 
 A Station is one row per operator (base callsign), as opposed to Contact
-which is one row per QSO. Tags are attached to stations; tags marked
-``priority`` drive the Priority section of the Hunting page.
+which is one row per QSO. Tags are attached to stations; on the Hunting
+page each tag can be turned on as its own section of live spots.
 """
 
 import re
@@ -66,7 +66,6 @@ def _tag_dict(tag: Tag, count: int | None = None) -> dict:
     d = {
         "id": tag.id,
         "name": tag.name,
-        "priority": bool(tag.priority),
         "description": tag.description or "",
         "color": tag.color,
     }
@@ -93,7 +92,7 @@ async def _station_tags(station_id: int, session: AsyncSession) -> list[Tag]:
         select(Tag)
         .join(StationTag, StationTag.tag_id == Tag.id)
         .where(StationTag.station_id == station_id)
-        .order_by(Tag.priority.desc(), Tag.name)
+        .order_by(Tag.name)
     )
     return list(rows.scalars().all())
 
@@ -124,18 +123,27 @@ async def _prune_station_if_empty(station: Station, session: AsyncSession) -> No
         await session.delete(station)
 
 
-async def priority_calls(session: AsyncSession) -> dict[str, list[str]]:
-    """Return {base_call: [priority tag names]} for every priority-tagged station."""
+async def tagged_calls(
+    tag_ids: list[int], session: AsyncSession
+) -> dict[str, list[dict]]:
+    """Stations carrying any of ``tag_ids``, with *all* of their tags.
+
+    Returns {base_call: [tag dict, ...]}. All tags are included (not just
+    the requested ones) so a spot card can show the station's full set.
+    """
+    if not tag_ids:
+        return {}
+    wanted = select(StationTag.station_id).where(StationTag.tag_id.in_(tag_ids))
     rows = await session.execute(
-        select(Station.call, Tag.name)
+        select(Station.call, Tag)
         .join(StationTag, StationTag.station_id == Station.id)
         .join(Tag, Tag.id == StationTag.tag_id)
-        .where(Tag.priority == 1)
+        .where(Station.id.in_(wanted))
         .order_by(Station.call, Tag.name)
     )
-    result: dict[str, list[str]] = {}
-    for call, tag_name in rows.all():
-        result.setdefault(call, []).append(tag_name)
+    result: dict[str, list[dict]] = {}
+    for call, tag in rows.all():
+        result.setdefault(call, []).append(_tag_dict(tag))
     return result
 
 
@@ -187,7 +195,7 @@ async def list_stations(
             select(StationTag.station_id, Tag)
             .join(Tag, Tag.id == StationTag.tag_id)
             .where(StationTag.station_id.in_(tags_by_station.keys()))
-            .order_by(Tag.priority.desc(), Tag.name)
+            .order_by(Tag.name)
         )
         for station_id, t in rows.all():
             tags_by_station[station_id].append(_tag_dict(t))
@@ -196,12 +204,6 @@ async def list_stations(
         {"call": s.call, "notes": s.notes or "", "tags": tags_by_station[s.id]}
         for s in stations
     ]
-
-
-@stations_router.get("/priority")
-async def get_priority_calls(session: AsyncSession = Depends(get_session)):
-    """Map of base callsign -> priority tag names."""
-    return await priority_calls(session)
 
 
 @stations_router.get("/{call:path}/tags")
@@ -264,7 +266,6 @@ async def get_station_contacts(
 class StationTagAdd(BaseModel):
     name: str
     create: bool = False
-    priority: bool = False
 
 
 @stations_router.post("/{call:path}/tags")
@@ -273,8 +274,8 @@ async def add_station_tag(
 ):
     """Attach a tag to a station.
 
-    If the tag doesn't exist yet, it's created when ``create`` is true
-    (with the given ``priority``); otherwise this returns 404.
+    If the tag doesn't exist yet, it's created when ``create`` is true;
+    otherwise this returns 404.
     """
     base = _require_call(call)
     name = _clean_tag_name(body.name)
@@ -283,7 +284,7 @@ async def add_station_tag(
     if not tag:
         if not body.create:
             raise HTTPException(status_code=404, detail=f"Tag '{name}' not found")
-        tag = Tag(name=name, priority=1 if body.priority else 0)
+        tag = Tag(name=name)
         session.add(tag)
         await session.flush()
 
@@ -372,14 +373,13 @@ async def list_tags(session: AsyncSession = Depends(get_session)):
     rows = await session.execute(
         select(Tag, func.coalesce(counts.c.n, 0))
         .outerjoin(counts, counts.c.tag_id == Tag.id)
-        .order_by(Tag.priority.desc(), Tag.name)
+        .order_by(Tag.name)
     )
     return [_tag_dict(t, n) for t, n in rows.all()]
 
 
 class TagCreate(BaseModel):
     name: str
-    priority: bool = False
     description: str | None = None
     color: str | None = None
 
@@ -391,7 +391,6 @@ async def create_tag(body: TagCreate, session: AsyncSession = Depends(get_sessio
         raise HTTPException(status_code=409, detail=f"Tag '{name}' already exists")
     tag = Tag(
         name=name,
-        priority=1 if body.priority else 0,
         description=(body.description or "").strip() or None,
         color=_clean_color(body.color),
     )
@@ -404,7 +403,6 @@ class TagUpdate(BaseModel):
     """Fields left out are unchanged; send ``color: ""`` to clear an override."""
 
     name: str | None = None
-    priority: bool | None = None
     description: str | None = None
     color: str | None = None
 
@@ -422,8 +420,6 @@ async def update_tag(
         if other and other.id != tag.id:
             raise HTTPException(status_code=409, detail=f"Tag '{name}' already exists")
         tag.name = name
-    if body.priority is not None:
-        tag.priority = 1 if body.priority else 0
     if body.description is not None:
         tag.description = body.description.strip() or None
     if body.color is not None:

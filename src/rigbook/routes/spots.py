@@ -6,7 +6,7 @@ import time
 from datetime import datetime, timezone
 
 import pycountry
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,7 +16,7 @@ from rigbook.normalize import base_callsign
 from rigbook.routes.pota import get_spots as get_pota_spots
 from rigbook.routes.qrz import qrz_lookup
 from rigbook.routes.skcc import _ensure_cache as ensure_skcc_cache
-from rigbook.routes.stations import priority_calls
+from rigbook.routes.stations import tagged_calls
 from rigbook.spots import (
     freq_to_band,
     hamalert_feed,
@@ -394,29 +394,36 @@ def _pota_spot_epoch(spot_time: str | None) -> float:
     return dt.timestamp()
 
 
-@router.get("/priority")
-async def priority_skimmer(
+@router.get("/tagged")
+async def tagged_skimmer(
+    tag: list[int] = Query(default=[]),
     band: str | None = None,
     pota: bool = True,
-    limit: int = 50,
+    limit: int = 100,
     session: AsyncSession = Depends(get_session),
     gdb: AsyncSession = Depends(get_global_session),
 ):
-    """Live spots for stations carrying a priority tag.
+    """Live spots for stations carrying any of the given tag ids.
 
     Merges RBN/HamAlert spots with POTA activator spots. When a station
     shows up in both on the same band, the POTA park info is attached to
     the RBN spot instead of listing it twice (matched on band and mode).
+
+    Each spot carries the station's full ``tags`` list (for grouping into
+    per-tag sections) and ``on_pota``: whether the station has *any* live
+    POTA spot, so the Hunting page can leave activators to the POTA list.
     """
-    pmap = await priority_calls(session)
+    pmap = await tagged_calls(tag, session)
     if not pmap:
         return []
     calls = set(pmap)
+    on_pota: set[str] = set()
 
     results = (await _build_spots(session, gdb, calls=calls, limit=200))["spots"]
     for s in results:
         s["tags"] = pmap.get(base_callsign(s["callsign"]), [])
         s["pota"] = None
+        s["on_pota"] = False
 
     if pota:
         by_key = {
@@ -428,6 +435,7 @@ async def priority_skimmer(
             base = base_callsign(call)
             if base not in calls:
                 continue
+            on_pota.add(base)
             try:
                 freq = float(p.get("frequency") or 0)
             except (TypeError, ValueError):
@@ -464,6 +472,9 @@ async def priority_skimmer(
             }
             by_key[key] = entry
             results.append(entry)
+
+    for s in results:
+        s["on_pota"] = base_callsign(s["callsign"]) in on_pota
 
     bands = {b.strip().lower() for b in band.split(",") if b.strip()} if band else None
     if bands:

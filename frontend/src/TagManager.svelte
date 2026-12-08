@@ -1,18 +1,25 @@
 <script>
-  // Create, rename, prioritize and delete station tags; see who carries each.
-  import { onMount } from "svelte";
-  import { tagStyle } from "./tagColors.js";
+  // Create, rename, recolor and delete station tags; see who carries each.
+  // Colors default to one derived from the name (tagColors.js); a swatch
+  // opens a picker to override it.
+  import { onMount, onDestroy } from "svelte";
+  import "vanilla-colorful/hex-color-picker.js";
+  import { defaultTagColor, tagColor, tagStyle } from "./tagColors.js";
 
   let tags = [];
   let loaded = false;
   let error = "";
   let newName = "";
-  let newPriority = true;
   let editingId = null;
   let editName = "";
   let confirmDeleteId = null;
-  let expandedId = null;
+  let expandedId = null; // member list
   let members = [];
+  let colorId = null; // open color picker
+  let hexInput = "";
+  let colorTimer;
+
+  const HEX = /^#[0-9a-f]{6}$/i;
 
   async function load() {
     try {
@@ -29,7 +36,7 @@
     const res = await fetch("/api/tags", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, priority: newPriority }),
+      body: JSON.stringify({ name }),
     });
     const data = await res.json();
     if (!res.ok) { error = data.detail || "Could not create tag"; return; }
@@ -37,19 +44,25 @@
     await load();
   }
 
-  async function patchTag(tag, body) {
+  async function patchTag(id, body) {
     error = "";
-    const res = await fetch(`/api/tags/${tag.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    const data = await res.json();
-    if (!res.ok) { error = data.detail || "Could not update tag"; return false; }
-    tags = tags.map(t => (t.id === tag.id ? data : t));
-    return true;
+    try {
+      const res = await fetch(`/api/tags/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json();
+      if (!res.ok) { error = data.detail || "Could not update tag"; return null; }
+      tags = tags.map(t => (t.id === id ? data : t));
+      return data;
+    } catch {
+      error = "Could not update tag";
+      return null;
+    }
   }
 
+  // --- Rename ---
   function startRename(tag) {
     editingId = tag.id;
     editName = tag.name;
@@ -58,7 +71,7 @@
   async function commitRename(tag) {
     const name = editName.trim();
     if (name && name !== tag.name) {
-      if (!(await patchTag(tag, { name }))) return;
+      if (!(await patchTag(tag.id, { name }))) return;
     }
     editingId = null;
   }
@@ -68,6 +81,7 @@
     else if (e.key === "Escape") { editingId = null; }
   }
 
+  // --- Delete ---
   async function deleteTag(tag) {
     if (confirmDeleteId !== tag.id) { confirmDeleteId = tag.id; return; }
     confirmDeleteId = null;
@@ -75,9 +89,11 @@
     const res = await fetch(`/api/tags/${tag.id}`, { method: "DELETE" });
     if (!res.ok) { error = "Could not delete tag"; return; }
     if (expandedId === tag.id) expandedId = null;
+    if (colorId === tag.id) colorId = null;
     await load();
   }
 
+  // --- Members ---
   async function toggleMembers(tag) {
     if (expandedId === tag.id) { expandedId = null; return; }
     expandedId = tag.id;
@@ -88,17 +104,56 @@
     } catch {}
   }
 
+  // --- Color ---
+  function toggleColor(tag) {
+    clearTimeout(colorTimer);
+    if (colorId === tag.id) { colorId = null; return; }
+    colorId = tag.id;
+    hexInput = tagColor(tag);
+  }
+
+  // Preview immediately; save once the color stops changing.
+  function setColor(id, color) {
+    tags = tags.map(t => (t.id === id ? { ...t, color } : t));
+    clearTimeout(colorTimer);
+    colorTimer = setTimeout(() => patchTag(id, { color }), 300);
+  }
+
+  function onHexInput(tag) {
+    if (HEX.test(hexInput)) setColor(tag.id, hexInput.toLowerCase());
+  }
+
+  function onHexBlur(tag) {
+    if (!HEX.test(hexInput)) hexInput = tagColor(tags.find(t => t.id === tag.id) || tag);
+  }
+
+  async function resetColor(tag) {
+    clearTimeout(colorTimer);
+    const data = await patchTag(tag.id, { color: "" });
+    if (data && colorId === tag.id) hexInput = tagColor(data);
+  }
+
+  function picker(node, { getValue, setValue }) {
+    node.setAttribute("color", getValue());
+    const onChange = e => setValue(e.detail.value);
+    node.addEventListener("color-changed", onChange);
+    return {
+      update({ getValue }) { node.setAttribute("color", getValue()); },
+      destroy() { node.removeEventListener("color-changed", onChange); },
+    };
+  }
+
   onMount(load);
+  onDestroy(() => clearTimeout(colorTimer));
 </script>
 
 <p class="hint">
   Tags belong to a callsign, not a single QSO. Add them from the QSO form.
-  Stations with a <strong>★ priority</strong> tag appear in the Priority section at the top of the Hunting page.
+  On the Hunting page, click a tag to give it its own section of live spots.
 </p>
 
 <form class="add-row" on:submit|preventDefault={createTag}>
   <input type="text" bind:value={newName} placeholder="New tag (e.g. LICW)" maxlength="40" autocomplete="off" aria-label="New tag name" />
-  <label class="inline"><input type="checkbox" bind:checked={newPriority} /> Priority</label>
   <button type="submit" disabled={!newName.trim()}>Add</button>
 </form>
 
@@ -111,10 +166,16 @@
     {#each tags as tag (tag.id)}
       <li>
         <div class="tag-row">
-          <label class="inline prio" title="Show these stations in the Hunting Priority section">
-            <input type="checkbox" checked={tag.priority} on:change={e => patchTag(tag, { priority: e.target.checked })} />
-            ★
-          </label>
+          <button
+            type="button"
+            class="swatch"
+            class:active={colorId === tag.id}
+            style="background: {tagColor(tag)}"
+            on:click={() => toggleColor(tag)}
+            aria-expanded={colorId === tag.id}
+            aria-label="Change color for {tag.name}"
+            title={tag.color ? "Custom color: click to change" : "Automatic color: click to change"}
+          ></button>
           {#if editingId === tag.id}
             <!-- svelte-ignore a11y-autofocus -->
             <input class="rename" type="text" bind:value={editName} maxlength="40" autofocus on:keydown={e => onRenameKeydown(e, tag)} on:blur={() => commitRename(tag)} aria-label="Rename tag {tag.name}" />
@@ -128,6 +189,27 @@
             {confirmDeleteId === tag.id ? "Really delete?" : "Delete"}
           </button>
         </div>
+        {#if colorId === tag.id}
+          <div class="color-panel">
+            <hex-color-picker use:picker={{ getValue: () => tagColor(tag), setValue: v => { hexInput = v; setColor(tag.id, v); } }}></hex-color-picker>
+            <div class="color-controls">
+              <input
+                type="text"
+                class="hex"
+                bind:value={hexInput}
+                on:input={() => onHexInput(tag)}
+                on:blur={() => onHexBlur(tag)}
+                maxlength="7"
+                aria-label="Hex color for {tag.name}"
+              />
+              {#if tag.color}
+                <button type="button" class="btn-small" on:click={() => resetColor(tag)} title="Back to the automatic color ({defaultTagColor(tag.name)})">Reset to auto</button>
+              {:else}
+                <span class="auto">Automatic</span>
+              {/if}
+            </div>
+          </div>
+        {/if}
         {#if expandedId === tag.id}
           <div class="members">
             {#if members.length === 0}
@@ -180,15 +262,6 @@
     min-width: 9rem;
   }
 
-  .inline {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.25rem;
-    font-size: 0.85rem;
-    color: var(--text);
-    cursor: pointer;
-  }
-
   .tag-list {
     list-style: none;
     margin: 0;
@@ -205,8 +278,19 @@
     gap: 0.6rem;
   }
 
-  .prio {
-    color: var(--accent);
+  .swatch {
+    width: 1.4rem;
+    height: 1.4rem;
+    padding: 0;
+    border: 2px solid var(--border-input);
+    border-radius: 3px;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .swatch.active,
+  .swatch:focus-visible {
+    border-color: var(--accent);
+    outline: none;
   }
 
   .link {
@@ -261,11 +345,43 @@
     color: #fff;
   }
 
+  .color-panel {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+    padding: 0.5rem 0 0.25rem 2rem;
+    flex-wrap: wrap;
+  }
+  .color-panel hex-color-picker {
+    width: 140px;
+    height: 140px;
+    touch-action: none;
+  }
+  .color-controls {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    align-items: flex-start;
+  }
+  .hex {
+    width: 5.5rem;
+    text-align: center;
+    font-size: 0.8rem !important;
+  }
+  .btn-small {
+    font-size: 0.75rem;
+    padding: 0.15rem 0.5rem;
+  }
+  .auto {
+    font-size: 0.75rem;
+    color: var(--text-dim);
+  }
+
   .members {
     display: flex;
     flex-wrap: wrap;
     gap: 0.35rem 0.75rem;
-    padding: 0.35rem 0 0.1rem 1.6rem;
+    padding: 0.35rem 0 0.1rem 2rem;
     font-size: 0.85rem;
   }
   .members a {

@@ -1,0 +1,200 @@
+<script>
+  // Tag chips on the Hunting page: click to show/hide a tag's section,
+  // drag (mouse or touch) or Alt+Arrow to reorder sections.
+  import { createEventDispatcher } from "svelte";
+  import { tagStyle } from "./tagColors.js";
+
+  /** All tags in section order: [{id, name, color}, ...] */
+  export let tags = [];
+  export let enabledIds = new Set();
+  /** Live spot count per tag id */
+  export let counts = {};
+  export let potaEnabled = false;
+  export let deprioritizePota = false;
+
+  const dispatch = createEventDispatcher();
+
+  // Pointer drag state. `order` is the working order while dragging.
+  let drag = null; // { id, x, y, moved }
+  let order = null;
+  let suppressClick = false;
+
+  $: byId = Object.fromEntries(tags.map(t => [t.id, t]));
+  $: shown = order ? order.map(id => byId[id]).filter(Boolean) : tags;
+
+  function onPointerDown(e, tag) {
+    if (e.button !== 0) return;
+    drag = { id: tag.id, x: e.clientX, y: e.clientY, moved: false };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  }
+
+  function onPointerMove(e) {
+    if (!drag) return;
+    if (!drag.moved) {
+      if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
+      drag.moved = true;
+      order = tags.map(t => t.id);
+    }
+    const el = document.elementFromPoint(e.clientX, e.clientY)?.closest("[data-tag-id]");
+    if (!el) return;
+    const overId = Number(el.dataset.tagId);
+    if (overId === drag.id) return;
+    const r = el.getBoundingClientRect();
+    const after = e.clientX > r.left + r.width / 2;
+    const ids = order.filter(id => id !== drag.id);
+    let i = ids.indexOf(overId);
+    if (i < 0) return;
+    if (after) i++;
+    ids.splice(i, 0, drag.id);
+    if (ids.join() !== order.join()) order = ids;
+  }
+
+  function onPointerUp() {
+    if (!drag) return;
+    const moved = drag.moved;
+    drag = null;
+    if (moved) {
+      suppressClick = true;
+      if (order && order.join() !== tags.map(t => t.id).join()) dispatch("reorder", order);
+      order = null;
+    }
+  }
+
+  function onPointerCancel() {
+    drag = null;
+    order = null;
+  }
+
+  function onClick(tag) {
+    if (suppressClick) { suppressClick = false; return; }
+    dispatch("toggle", tag.id);
+  }
+
+  function onKeydown(e, tag) {
+    if (!e.altKey || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
+    e.preventDefault();
+    const ids = tags.map(t => t.id);
+    const i = ids.indexOf(tag.id);
+    const j = e.key === "ArrowLeft" ? i - 1 : i + 1;
+    if (j < 0 || j >= ids.length) return;
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+    dispatch("reorder", ids);
+    // Keep focus on the moved chip after re-render
+    const target = e.currentTarget;
+    requestAnimationFrame(() => target.parentElement?.querySelector(`[data-tag-id="${tag.id}"]`)?.focus());
+  }
+</script>
+
+{#if tags.length}
+  <div class="tag-row">
+    <span class="row-label" title="Click a tag to show its section. Drag (or Alt+←/→) to reorder sections.">Tags</span>
+    <div class="chips" class:dragging={drag?.moved}>
+      {#each shown as tag (tag.id)}
+        <button
+          type="button"
+          class="tag-chip"
+          class:on={enabledIds.has(tag.id)}
+          class:lifted={drag?.moved && drag.id === tag.id}
+          style={tagStyle(tag)}
+          data-tag-id={tag.id}
+          aria-pressed={enabledIds.has(tag.id)}
+          title="{enabledIds.has(tag.id) ? 'Hide' : 'Show'} {tag.name} section · drag to reorder"
+          on:click={() => onClick(tag)}
+          on:keydown={e => onKeydown(e, tag)}
+          on:pointerdown={e => onPointerDown(e, tag)}
+          on:pointermove={onPointerMove}
+          on:pointerup={onPointerUp}
+          on:pointercancel={onPointerCancel}
+        >
+          {tag.name}{#if enabledIds.has(tag.id) && counts[tag.id]}<span class="count">{counts[tag.id]}</span>{/if}
+        </button>
+      {/each}
+    </div>
+    {#if potaEnabled}
+      <label class="pota-toggle" title="Tagged stations who are activating a park show only in the POTA list, not in their tag sections">
+        <input type="checkbox" checked={deprioritizePota} on:change={e => dispatch("deprioritize", e.target.checked)} />
+        Activators only in POTA
+      </label>
+    {/if}
+  </div>
+{/if}
+
+<style>
+  .tag-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    margin: -0.5rem 0 0.75rem;
+  }
+
+  .row-label {
+    font-size: 0.8rem;
+    color: var(--text-muted);
+    cursor: help;
+  }
+
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .tag-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.15rem 0.6rem;
+    border-radius: 999px;
+    border: 2px solid transparent;
+    font-family: inherit;
+    font-size: 0.8rem;
+    font-weight: bold;
+    cursor: pointer;
+    user-select: none;
+    touch-action: none; /* let pointer events drive dragging on touch screens */
+    opacity: 0.35;
+    transition: opacity 0.15s, transform 0.1s;
+  }
+  .tag-chip.on {
+    opacity: 1;
+    border-color: var(--accent, #fff);
+  }
+  .tag-chip:hover {
+    opacity: 0.75;
+  }
+  .tag-chip.on:hover {
+    opacity: 1;
+  }
+  .tag-chip:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .chips.dragging .tag-chip {
+    cursor: grabbing;
+  }
+  .tag-chip.lifted {
+    transform: scale(1.08);
+    opacity: 1;
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.4);
+  }
+
+  .count {
+    font-size: 0.7rem;
+    padding: 0 0.3rem;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.25);
+  }
+
+  .pota-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    font-size: 0.8rem;
+    color: var(--text);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+</style>

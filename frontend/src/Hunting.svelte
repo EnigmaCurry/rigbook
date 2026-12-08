@@ -5,7 +5,8 @@
   import { parkAward, parkAwardTitle } from "./parkAward.js";
   import ParkDetail from "./ParkDetail.svelte";
   import SkccSkimmer from "./SkccSkimmer.svelte";
-  import PrioritySkimmer from "./PrioritySkimmer.svelte";
+  import TagSkimmers from "./TagSkimmers.svelte";
+  import TagSectionPicker from "./TagSectionPicker.svelte";
   import CardCall from "./CardCall.svelte";
   import Icon from "@iconify/svelte";
   import iconPause from "@iconify-icons/twemoji/pause-button";
@@ -33,7 +34,76 @@
   let workedTodayKeys = new Set();
   let workedTodayCwKeys = new Set();
   let skimmerBands = [];
-  let prioritySkimmer;
+  let tagSkimmers;
+
+  // Per-tag Hunting sections, saved per logbook as JSON:
+  // { order: [tagId...], enabled: [tagId...], deprioritize_pota: bool }
+  const TAG_SECTIONS_KEY = "hunting_tag_sections";
+  let allTags = [];
+  let tagOrder = [];
+  let enabledTagIds = new Set();
+  let deprioritizePota = false;
+  let tagCounts = {};
+  let tagPrefsLoaded = false;
+
+  $: tagsById = Object.fromEntries(allTags.map(t => [t.id, t]));
+  $: orderedTags = tagOrder.map(id => tagsById[id]).filter(Boolean);
+  $: enabledSections = orderedTags.filter(t => enabledTagIds.has(t.id));
+
+  async function fetchAllTags() {
+    try {
+      const res = await fetch("/api/tags");
+      if (!res.ok) return;
+      allTags = await res.json();
+      // Keep the saved order; append tags created since (alphabetical, as the API returns them)
+      const ids = new Set(allTags.map(t => t.id));
+      const order = tagOrder.filter(id => ids.has(id));
+      for (const t of allTags) if (!order.includes(t.id)) order.push(t.id);
+      tagOrder = order;
+    } catch {}
+  }
+
+  async function loadTagPrefs() {
+    try {
+      const res = await fetch(`/api/settings/${TAG_SECTIONS_KEY}`);
+      if (res.ok) {
+        const data = await res.json();
+        if (data.value) {
+          const saved = JSON.parse(data.value);
+          tagOrder = Array.isArray(saved.order) ? saved.order : [];
+          enabledTagIds = new Set(Array.isArray(saved.enabled) ? saved.enabled : []);
+          deprioritizePota = !!saved.deprioritize_pota;
+        }
+      }
+    } catch {}
+    await fetchAllTags();
+    tagPrefsLoaded = true;
+  }
+
+  async function saveTagPrefs() {
+    if (!tagPrefsLoaded) return;
+    // Drop ids of tags that were deleted
+    const ids = new Set(allTags.map(t => t.id));
+    const value = JSON.stringify({
+      order: tagOrder.filter(id => ids.has(id)),
+      enabled: [...enabledTagIds].filter(id => ids.has(id)),
+      deprioritize_pota: deprioritizePota,
+    });
+    try {
+      await fetch(`/api/settings/${TAG_SECTIONS_KEY}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ value }),
+      });
+    } catch {}
+  }
+
+  function toggleTagSection(id) {
+    if (enabledTagIds.has(id)) enabledTagIds.delete(id);
+    else enabledTagIds.add(id);
+    enabledTagIds = new Set(enabledTagIds);
+    saveTagPrefs();
+  }
 
   // Park modal state
   let modalParkRef = null;
@@ -336,7 +406,7 @@
   }
 
   export function refreshAwards() {
-    prioritySkimmer?.refresh();
+    tagSkimmers?.refresh();
     fetchMyParks();
     fetchCallCounts();
     fetchTodayPota();
@@ -345,6 +415,7 @@
 
   onMount(async () => {
     await loadFilters();
+    loadTagPrefs();
     if (potaEnabled) {
       fetchSpots();
       fetchMyParks();
@@ -354,6 +425,7 @@
     fetchCallCounts();
     fetchTodayCw();
     pollInterval = setInterval(() => {
+      fetchAllTags(); // pick up tags created elsewhere (e.g. from the QSO form)
       if (potaEnabled && !paused) fetchSpots();
       if (skccSkimmerEnabled && spotsEnabled) fetchSkimmerBands();
     }, 30000);
@@ -406,7 +478,20 @@
   </div>
 
   {#if spotsEnabled || potaEnabled}
-    <PrioritySkimmer bind:this={prioritySkimmer} filterMode={filterMode} filterBands={filterBands} {potaEnabled} {paused} on:tune on:addqso on:openstation />
+    <TagSectionPicker
+      tags={orderedTags}
+      enabledIds={enabledTagIds}
+      counts={tagCounts}
+      {potaEnabled}
+      {deprioritizePota}
+      on:toggle={e => toggleTagSection(e.detail)}
+      on:reorder={e => { tagOrder = e.detail; saveTagPrefs(); }}
+      on:deprioritize={e => { deprioritizePota = e.detail; saveTagPrefs(); }}
+    />
+  {/if}
+
+  {#if spotsEnabled || potaEnabled}
+    <TagSkimmers bind:this={tagSkimmers} bind:counts={tagCounts} sections={enabledSections} {deprioritizePota} filterMode={filterMode} filterBands={filterBands} {potaEnabled} {paused} on:tune on:addqso on:openstation />
   {/if}
 
   {#if skccSkimmerEnabled && spotsEnabled}

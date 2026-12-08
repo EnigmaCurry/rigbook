@@ -9,7 +9,7 @@
   // the labels need to say these belong to the station, not the QSO.
   export let standalone = false;
 
-  let station = null; // { call, exists, notes, tags: [{id, name, priority}] }
+  let station = null; // { call, exists, notes, tags: [{id, name, color}] }
   let allTags = [];
   let loadedFor = "";
   let loadTimer;
@@ -79,18 +79,17 @@
       .filter(t => !have.has(t.name.toLowerCase()))
       .filter(t => !ql || t.name.toLowerCase().includes(ql))
       .sort((a, b) => {
-        // Prefix matches first, then priority tags, then alphabetical
+        // Prefix matches first, then alphabetical
         const ap = a.name.toLowerCase().startsWith(ql) ? 0 : 1;
         const bp = b.name.toLowerCase().startsWith(ql) ? 0 : 1;
         if (ap !== bp) return ap - bp;
-        if (a.priority !== b.priority) return a.priority ? -1 : 1;
         return a.name.localeCompare(b.name);
       })
       .slice(0, 8)
-      .map(t => ({ name: t.name, priority: t.priority, color: t.color, create: false }));
+      .map(t => ({ name: t.name, color: t.color, create: false }));
     const exists = tags.some(t => t.name.toLowerCase() === ql);
     if (q && !exists && !q.includes("/") && q.length <= 40) {
-      list.push({ name: q, priority: true, color: null, create: true });
+      list.push({ name: q, color: null, create: true });
     }
     return list;
   }
@@ -105,7 +104,7 @@
       const res = await fetch(`/api/stations/${encodeURIComponent(base)}/tags`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: s.name, create: s.create, priority: s.priority }),
+        body: JSON.stringify({ name: s.name, create: s.create }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -204,8 +203,8 @@
       <label for="station-tag-input">{standalone ? "Tags" : `Tags for ${base}`}</label>
       <div class="tag-box" class:focused={open}>
         {#each station.tags as t (t.id)}
-          <span class="chip" style={tagStyle(t)} title={t.priority ? `${t.name} (priority tag)` : t.name}>
-            {#if t.priority}<span class="star" aria-hidden="true">★</span>{/if}{t.name}
+          <span class="chip" style={tagStyle(t)} title={t.name}>
+            {t.name}
             <button type="button" class="chip-x" on:click={() => removeTag(t.name)} aria-label="Remove tag {t.name}" title="Remove tag">×</button>
           </span>
         {/each}
@@ -235,9 +234,9 @@
                 >
                   <span class="dot" style="background: {tagColor(s)}" aria-hidden="true"></span>
                   {#if s.create}
-                    Create priority tag <strong>{s.name}</strong>
+                    Create tag <strong>{s.name}</strong>
                   {:else}
-                    {#if s.priority}<span class="star" aria-hidden="true">★</span>{/if}{s.name}
+                    {s.name}
                   {/if}
                 </li>
               {/each}
@@ -340,10 +339,6 @@
     border: 1px solid var(--border);
     white-space: nowrap;
   }
-  .star {
-    margin-right: 0.15rem;
-  }
-
   .chip-x {
     background: none;
     border: none;

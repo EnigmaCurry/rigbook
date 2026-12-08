@@ -1,6 +1,5 @@
 <script>
   import TagManager from "./TagManager.svelte";
-  import TagColors from "./TagColors.svelte";
   import { onMount, onDestroy, createEventDispatcher, tick } from "svelte";
   import { TILE_THEMES, resolveTileConfig } from "./mapTiles.js";
   import { storageGet, storageSet } from "./storage.js";
@@ -2208,10 +2207,6 @@
         Logbook on right side
       </label>
     </div>
-  </section>
-  <section class="settings-section">
-    <h3>Tag Colors</h3>
-    <TagColors />
   </section>
   </div></div>
   {/if}

@@ -1,4 +1,4 @@
-"""Tests for station records, tags, and the priority skimmer."""
+"""Tests for station records, tags, and the tagged Hunting skimmer."""
 
 import pytest
 from fastapi import FastAPI
@@ -75,23 +75,21 @@ def test_unknown_station_is_empty(client):
     assert r.json() == {"call": "WA7PGE", "exists": False, "notes": "", "tags": []}
 
 
-def test_tag_station_creating_priority_tag(client):
+def test_tag_station_creating_tag(client):
     r = client.post(
         "/api/stations/wa7pge/tags",
-        json={"name": "LICW", "create": True, "priority": True},
+        json={"name": "LICW", "create": True},
     )
     assert r.status_code == 200
     data = r.json()
     assert data["call"] == "WA7PGE"
     assert [t["name"] for t in data["tags"]] == ["LICW"]
-    assert data["tags"][0]["priority"] is True
 
     tags = client.get("/api/tags").json()
     assert tags == [
         {
             "id": tags[0]["id"],
             "name": "LICW",
-            "priority": True,
             "description": "",
             "color": None,
             "count": 1,
@@ -105,7 +103,7 @@ def test_add_missing_tag_without_create_is_404(client):
 
 
 def test_tag_names_are_case_insensitive(client):
-    client.post("/api/tags", json={"name": "LICW", "priority": True})
+    client.post("/api/tags", json={"name": "LICW"})
     assert client.post("/api/tags", json={"name": "licw"}).status_code == 409
     r = client.post("/api/stations/WA7PGE/tags", json={"name": "licw"})
     assert r.status_code == 200
@@ -120,7 +118,7 @@ def test_tag_name_validation(client):
 def test_portable_call_maps_to_base_record(client):
     client.post(
         "/api/stations/WA7PGE%2FP/tags",
-        json={"name": "LICW", "create": True, "priority": True},
+        json={"name": "LICW", "create": True},
     )
     r = client.get("/api/stations/WA7PGE")
     assert r.json()["exists"] is True
@@ -179,26 +177,14 @@ def test_find_stations_by_tag(client):
     assert sorted(t["name"] for t in wa7["tags"]) == ["CWOPS", "LICW"]
 
 
-def test_priority_map_only_includes_priority_tags(client):
-    client.post(
-        "/api/stations/WA7PGE/tags",
-        json={"name": "LICW", "create": True, "priority": True},
-    )
-    client.post("/api/stations/K7ABC/tags", json={"name": "FRIEND", "create": True})
-    assert client.get("/api/stations/priority").json() == {"WA7PGE": ["LICW"]}
-
-
-def test_rename_and_toggle_priority(client):
+def test_rename_tag(client):
     tag = client.post("/api/tags", json={"name": "LICW"}).json()
     client.post("/api/stations/WA7PGE/tags", json={"name": "LICW"})
-    assert client.get("/api/stations/priority").json() == {}
-
-    r = client.patch(
-        f"/api/tags/{tag['id']}", json={"name": "Long Island CW", "priority": True}
-    )
+    r = client.patch(f"/api/tags/{tag['id']}", json={"name": "Long Island CW"})
     assert r.json()["name"] == "Long Island CW"
     assert r.json()["count"] == 1
-    assert client.get("/api/stations/priority").json() == {"WA7PGE": ["Long Island CW"]}
+    tags = client.get("/api/stations/WA7PGE").json()["tags"]
+    assert [t["name"] for t in tags] == ["Long Island CW"]
 
 
 def test_rename_conflict(client):
@@ -222,8 +208,14 @@ def test_delete_tag_removes_links_and_prunes(client):
 
 
 # ---------------------------------------------------------------------------
-# Priority skimmer
+# Tagged skimmer (per-tag Hunting sections)
 # ---------------------------------------------------------------------------
+
+
+def _tag(client, call, name):
+    """Tag a station (creating the tag if needed) and return the tag id."""
+    r = client.post(f"/api/stations/{call}/tags", json={"name": name, "create": True})
+    return next(t["id"] for t in r.json()["tags"] if t["name"] == name)
 
 
 @pytest.fixture
@@ -266,7 +258,7 @@ def fake_spot_sources(monkeypatch):
                 "grid4": "CN85",
                 "spotTime": "2026-12-08T10:00:00",
             },
-            # Priority station only on POTA -> its own entry
+            # Tagged station only on POTA -> its own entry
             {
                 "activator": "N0XYZ",
                 "frequency": "7250",
@@ -299,18 +291,33 @@ def fake_spot_sources(monkeypatch):
     return seen
 
 
-def test_priority_skimmer_empty_without_priority_tags(client, fake_spot_sources):
-    client.post("/api/stations/WA7PGE/tags", json={"name": "FRIEND", "create": True})
-    assert client.get("/api/spots/priority").json() == []
+def test_tagged_skimmer_empty_without_selected_tags(client, fake_spot_sources):
+    _tag(client, "WA7PGE", "LICW")
+    assert client.get("/api/spots/tagged").json() == []
+    assert client.get("/api/spots/tagged?tag=999").json() == []
 
 
-def test_priority_skimmer_merges_rbn_and_pota(client, fake_spot_sources):
-    for call in ("WA7PGE", "N0XYZ"):
-        client.post(
-            f"/api/stations/{call}/tags",
-            json={"name": "LICW", "create": True, "priority": True},
-        )
-    spots = client.get("/api/spots/priority").json()
+def test_tagged_skimmer_only_requested_tags(client, fake_spot_sources):
+    licw = _tag(client, "WA7PGE", "LICW")
+    friend = _tag(client, "N0XYZ", "FRIEND")
+    spots = client.get(f"/api/spots/tagged?tag={licw}").json()
+    assert {s["callsign"] for s in spots} == {"WA7PGE/P"}
+    spots = client.get(f"/api/spots/tagged?tag={licw}&tag={friend}").json()
+    assert {s["callsign"] for s in spots} == {"WA7PGE/P", "N0XYZ"}
+
+
+def test_tagged_skimmer_carries_all_station_tags(client, fake_spot_sources):
+    licw = _tag(client, "WA7PGE", "LICW")
+    _tag(client, "WA7PGE", "CWOPS")
+    (spot,) = client.get(f"/api/spots/tagged?tag={licw}").json()
+    assert [t["name"] for t in spot["tags"]] == ["CWOPS", "LICW"]
+    assert {"id", "name", "color"} <= set(spot["tags"][0])
+
+
+def test_tagged_skimmer_merges_rbn_and_pota(client, fake_spot_sources):
+    licw = _tag(client, "WA7PGE", "LICW")
+    _tag(client, "N0XYZ", "LICW")
+    spots = client.get(f"/api/spots/tagged?tag={licw}").json()
     assert fake_spot_sources["calls"] == {"WA7PGE", "N0XYZ"}
 
     by_call = {s["callsign"]: s for s in spots}
@@ -318,34 +325,91 @@ def test_priority_skimmer_merges_rbn_and_pota(client, fake_spot_sources):
 
     wa7 = by_call["WA7PGE/P"]
     assert wa7["source"] == "RBN"
-    assert wa7["tags"] == ["LICW"]
+    assert [t["name"] for t in wa7["tags"]] == ["LICW"]
     assert wa7["pota"]["reference"] == "US-0001"
+    assert wa7["on_pota"] is True
 
     n0 = by_call["N0XYZ"]
     assert n0["source"] == "POTA"
     assert n0["band"] == "40m"
     assert n0["mode"] == "SSB"
     assert n0["pota"]["name"] == "Other Park"
+    assert n0["on_pota"] is True
     # POTA spot times (UTC, no 'Z') become epoch seconds; newest first
     assert n0["received_at"] > wa7["received_at"]
     assert spots[0]["callsign"] == "N0XYZ"
 
 
-def test_priority_skimmer_band_filter_and_pota_toggle(client, fake_spot_sources):
-    for call in ("WA7PGE", "N0XYZ"):
-        client.post(
-            f"/api/stations/{call}/tags",
-            json={"name": "LICW", "create": True, "priority": True},
-        )
-    spots = client.get("/api/spots/priority?band=20m").json()
+def test_tagged_skimmer_band_filter_and_pota_toggle(client, fake_spot_sources):
+    licw = _tag(client, "WA7PGE", "LICW")
+    _tag(client, "N0XYZ", "LICW")
+    spots = client.get(f"/api/spots/tagged?tag={licw}&band=20m").json()
     assert [s["callsign"] for s in spots] == ["WA7PGE/P"]
 
-    spots = client.get("/api/spots/priority?pota=false").json()
+    spots = client.get(f"/api/spots/tagged?tag={licw}&pota=false").json()
     assert [s["callsign"] for s in spots] == ["WA7PGE/P"]
     assert spots[0]["pota"] is None
+    assert spots[0]["on_pota"] is False
 
 
-def test_priority_skimmer_does_not_merge_different_modes(client, monkeypatch):
+def test_tagged_skimmer_on_pota_is_per_station(client, monkeypatch):
+    """A station activating on one band is on_pota for its other spots too."""
+
+    async def fake_build_spots(session, gdb, *, calls=None, **kwargs):
+        return {
+            "spots": [
+                {
+                    "callsign": "WA7PGE",
+                    "frequency": 7030.0,
+                    "mode": "CW",
+                    "band": "40m",
+                    "received_at": 200.0,
+                    "source": "RBN",
+                },
+                {
+                    "callsign": "K7ABC",
+                    "frequency": 7040.0,
+                    "mode": "CW",
+                    "band": "40m",
+                    "received_at": 150.0,
+                    "source": "RBN",
+                },
+            ]
+        }
+
+    async def fake_pota_spots():
+        return [
+            {
+                "activator": "WA7PGE",
+                "frequency": "14062",
+                "mode": "CW",
+                "reference": "US-0001",
+                "name": "Test Park",
+                "locationDesc": "US-OR",
+                "grid4": "CN85",
+                "spotTime": "2026-12-08T10:00:00",
+            },
+        ]
+
+    async def noop(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(spots_routes, "_build_spots", fake_build_spots)
+    monkeypatch.setattr(spots_routes, "get_pota_spots", fake_pota_spots)
+    monkeypatch.setattr(spots_routes, "_prefetch_locations", noop)
+
+    licw = _tag(client, "WA7PGE", "LICW")
+    _tag(client, "K7ABC", "LICW")
+    spots = client.get(f"/api/spots/tagged?tag={licw}").json()
+    flags = {(s["callsign"], s["band"]): s["on_pota"] for s in spots}
+    assert flags == {
+        ("WA7PGE", "40m"): True,  # RBN spot, but activating on 20m
+        ("WA7PGE", "20m"): True,
+        ("K7ABC", "40m"): False,
+    }
+
+
+def test_tagged_skimmer_does_not_merge_different_modes(client, monkeypatch):
     """A POTA SSB activation is not folded into the same station's CW RBN spot."""
 
     async def fake_build_spots(session, gdb, *, calls=None, **kwargs):
@@ -383,11 +447,8 @@ def test_priority_skimmer_does_not_merge_different_modes(client, monkeypatch):
     monkeypatch.setattr(spots_routes, "get_pota_spots", fake_pota_spots)
     monkeypatch.setattr(spots_routes, "_prefetch_locations", noop)
 
-    client.post(
-        "/api/stations/WA7PGE/tags",
-        json={"name": "LICW", "create": True, "priority": True},
-    )
-    spots = client.get("/api/spots/priority").json()
+    licw = _tag(client, "WA7PGE", "LICW")
+    spots = client.get(f"/api/spots/tagged?tag={licw}").json()
     assert sorted((s["source"], s["mode"]) for s in spots) == [
         ("POTA", "USB"),
         ("RBN", "CW"),
@@ -401,7 +462,7 @@ def test_tag_color_override_set_and_clear(client):
     assert tag["color"] == "#ff8800"
 
     # Omitting color leaves it unchanged
-    r = client.patch(f"/api/tags/{tag['id']}", json={"priority": True})
+    r = client.patch(f"/api/tags/{tag['id']}", json={"description": "club"})
     assert r.json()["color"] == "#ff8800"
 
     r = client.patch(f"/api/tags/{tag['id']}", json={"color": "#00aa55"})

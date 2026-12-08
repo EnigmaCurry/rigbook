@@ -1,5 +1,7 @@
 <script>
-  // Live spots (RBN/HamAlert + POTA) for stations carrying a priority tag.
+  // One Hunting section per enabled tag: live spots (RBN/HamAlert + POTA)
+  // for stations carrying that tag. A station with several enabled tags
+  // appears once, in the highest section of the user's order.
   import { onMount, onDestroy, createEventDispatcher } from "svelte";
   import { bandColor, bandTextColor } from "./bandColors.js";
   import { locationStr, timeAgo } from "./qrzLookup.js";
@@ -14,13 +16,18 @@
   export let filterBands = new Set();
   export let potaEnabled = true;
   export let paused = false;
+  /** Enabled tags in section order: [{id, name, color}, ...] */
+  export let sections = [];
+  /** Leave tagged stations who are activating a park to the POTA list */
+  export let deprioritizePota = false;
+  /** Out: live spot count per tag id, for the Hunting tag chips */
+  export let counts = {};
 
   let spots = [];
   let pollInterval;
   let seenKeys = new Set();
   let newKeys = new Set();
   let workedToday = new Set();
-  let tagsByName = {}; // lowercased name -> {name, color} for color overrides
 
   const BAND_RANGES = {
     "160m": [1800, 2000], "80m": [3500, 4000], "60m": [5330, 5410],
@@ -60,17 +67,38 @@
     return workedToday.has(spotKey(s));
   }
 
-  $: visibleSpots = spots.filter(s => !filterMode || normalizeMode(s.mode) === normalizeMode(filterMode));
+  // Group into sections: each spot goes to the first enabled tag (in the
+  // user's order) that its station carries.
+  $: grouped = group(spots, sections, deprioritizePota && potaEnabled, filterMode);
+  $: counts = Object.fromEntries(grouped.map(g => [g.tag.id, g.spots.length]));
+
+  function group(all, secs, dropActivators, mode) {
+    const out = secs.map(tag => ({ tag, spots: [] }));
+    const index = new Map(secs.map((t, i) => [t.id, i]));
+    for (const s of all) {
+      if (dropActivators && s.on_pota) continue;
+      if (mode && normalizeMode(s.mode) !== normalizeMode(mode)) continue;
+      let best = Infinity;
+      for (const t of s.tags || []) {
+        const i = index.get(t.id);
+        if (i !== undefined && i < best) best = i;
+      }
+      if (best !== Infinity) out[best].spots.push(s);
+    }
+    return out;
+  }
 
   // Re-render when worked-today set changes
   $: if (workedToday) { spots = [...spots]; }
 
   async function fetchSpots() {
+    if (!sections.length) { spots = []; return; }
     try {
       const params = new URLSearchParams();
+      for (const t of sections) params.append("tag", t.id);
       if (filterBands.size > 0) params.set("band", [...filterBands].join(","));
       if (!potaEnabled) params.set("pota", "false");
-      const res = await fetch(`/api/spots/priority?${params}`);
+      const res = await fetch(`/api/spots/tagged?${params}`);
       if (!res.ok) return;
       const fresh = await res.json();
       if (seenKeys.size > 0) {
@@ -100,16 +128,6 @@
     } catch {}
   }
 
-  async function fetchTags() {
-    try {
-      const res = await fetch("/api/tags");
-      if (!res.ok) return;
-      const map = {};
-      for (const t of await res.json()) map[t.name.toLowerCase()] = t;
-      tagsByName = map;
-    } catch {}
-  }
-
   function addQso(s) {
     if (s.pota) {
       dispatch("addqso", {
@@ -127,21 +145,23 @@
   }
 
   export function refresh() {
-    fetchTags();
     fetchSpots();
     fetchWorkedToday();
   }
 
-  // Re-fetch when filters actually change
-  let prevBandsKey = [...filterBands].sort().join(",");
-  let prevPota = potaEnabled;
+  // Re-fetch when the band filter, POTA setting or set of enabled tags
+  // changes (reordering sections only regroups; no fetch needed)
+  let prevKey = fetchKey(filterBands, potaEnabled, sections);
   $: {
-    const bandsKey = [...filterBands].sort().join(",");
-    if (bandsKey !== prevBandsKey || potaEnabled !== prevPota) {
-      prevBandsKey = bandsKey;
-      prevPota = potaEnabled;
+    const key = fetchKey(filterBands, potaEnabled, sections);
+    if (key !== prevKey) {
+      prevKey = key;
       fetchSpots();
     }
+  }
+
+  function fetchKey(bands, pota, secs) {
+    return [[...bands].sort().join(","), pota, secs.map(t => t.id).sort((a, b) => a - b).join(",")].join("|");
   }
 
   onMount(() => {
@@ -152,11 +172,12 @@
   onDestroy(() => clearInterval(pollInterval));
 </script>
 
-{#if visibleSpots.length > 0}
-  <div class="priority-skimmer">
-    <h2>Priority ({visibleSpots.length}){#if paused} - Paused{/if}</h2>
+{#each grouped as g (g.tag.id)}
+  {#if g.spots.length > 0}
+  <div class="tag-skimmer">
+    <h2><span class="section-tag" style={tagStyle(g.tag)}>{g.tag.name}</span> ({g.spots.length}){#if paused} - Paused{/if}</h2>
     <div class="grid">
-      {#each visibleSpots as spot (`${spot.callsign}|${spot.band}|${spot.mode}|${spot.source}`)}
+      {#each g.spots as spot (`${spot.callsign}|${spot.band}|${spot.mode}|${spot.source}`)}
         <div class="card" class:new-spot={newKeys.has(spotKey(spot))} class:worked={isWorked(spot)}>
           <div class="card-header">
             <span class="callsign" class:worked-call={isWorked(spot)}>
@@ -166,7 +187,7 @@
             <span class="badge band" style="background: {bandColor(spot.band)}; color: {bandTextColor(spot.band)}">{spot.band || "?"}</span>
           </div>
           <div class="tags">
-            {#each spot.tags as t}<span class="chip" style={tagStyle(tagsByName[t.toLowerCase()] || t)}>★ {t}</span>{/each}
+            {#each spot.tags as t (t.id)}<span class="chip" style={tagStyle(t)}>{t.name}</span>{/each}
           </div>
           <div class="card-body">
             <!-- svelte-ignore a11y-click-events-have-key-events -->
@@ -190,10 +211,11 @@
       {/each}
     </div>
   </div>
-{/if}
+  {/if}
+{/each}
 
 <style>
-  .priority-skimmer {
+  .tag-skimmer {
     width: 100%;
     margin-top: 1.5rem;
     margin-bottom: 1.5rem;
@@ -203,6 +225,14 @@
     color: var(--accent);
     font-size: 1.1rem;
     margin: 0 0 0.75rem 0;
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+  .section-tag {
+    padding: 0.05rem 0.6rem;
+    border-radius: 999px;
+    font-size: 1rem;
   }
 
   .grid {
@@ -213,7 +243,7 @@
 
   .card {
     background: var(--bg-card);
-    border: 1px solid var(--accent);
+    border: 1px solid var(--border);
     border-radius: 4px;
     padding: 0.5rem 0.65rem;
     font-size: 0.8rem;
@@ -221,6 +251,7 @@
 
   .card.new-spot {
     animation: flash 1.5s ease-in-out 5;
+    border-color: var(--accent);
   }
 
   @keyframes flash {
