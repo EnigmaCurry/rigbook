@@ -240,6 +240,9 @@
     datePartOff !== editOriginal.datePartOff ||
     timePartOff !== editOriginal.timePartOff
   );
+  // Tag text typed on the station tag field but never added
+  let pendingTag = "";
+
   $: missingFields = [
     !call.trim() && "Call",
     !freq.trim() && "Freq",
@@ -913,7 +916,7 @@
   }
 
   async function saveEdit() {
-    if (!editingId) return;
+    if (!editingId || pendingTag) return;
     submitting = true;
     errorMsg = "";
     try {
@@ -998,6 +1001,7 @@
   }
 
   async function submitContact() {
+    if (pendingTag) return;
     const required = { call, freq, mode };
     const missing = Object.entries(required).filter(([, v]) => !v || !String(v).trim());
     if (missing.length) {
@@ -1344,7 +1348,7 @@
     </div>
   </div>
 
-  <StationTags {call} />
+  <StationTags {call} bind:pendingTag />
 
   <div class="form-row">
     <div class="field wide" class:changed={orig && notes !== orig.notes}>
@@ -1354,7 +1358,7 @@
   </div>
 
   <div class="form-row">
-    <button type="submit" disabled={submitting || !call.trim() || !freq.trim() || !mode.trim() || !editHasChanges}>
+    <button type="submit" disabled={submitting || !call.trim() || !freq.trim() || !mode.trim() || !editHasChanges || !!pendingTag}>
       {#if editingId}
         {submitting ? "Saving..." : "Save Edit"}
       {:else}
@@ -1369,6 +1373,8 @@
     {/if}
     {#if missingFields.length}
       <span class="error">Required: {missingFields.join(", ")}</span>
+    {:else if pendingTag}
+      <span class="error">Add or clear the tag “{pendingTag}” first</span>
     {:else if errorMsg}
       <span class="error">{errorMsg}</span>
     {/if}

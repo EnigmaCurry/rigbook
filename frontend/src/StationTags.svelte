@@ -8,12 +8,15 @@
   // On the station page the callsign is already the subject; in the QSO form
   // the labels need to say these belong to the station, not the QSO.
   export let standalone = false;
+  /** Out: text typed in the tag box but not added yet ("" if none) */
+  export let pendingTag = "";
 
   let station = null; // { call, exists, notes, tags: [{id, name, color}] }
   let allTags = [];
   let loadedFor = "";
   let loadTimer;
   let tagInput = "";
+  let focused = false;
   let open = false;
   let highlight = 0;
   let notes = "";
@@ -36,6 +39,8 @@
   function scheduleLoad(b) {
     clearTimeout(loadTimer);
     if (b === loadedFor) return;
+    // Text typed for the previous callsign must not carry over to this one
+    tagInput = "";
     if (!b || b.length < 3 || !/\d/.test(b)) {
       station = null;
       loadedFor = "";
@@ -72,6 +77,13 @@
   $: attached = new Set((station?.tags || []).map(t => t.name.toLowerCase()));
   $: query = tagInput.trim().replace(/\s+/g, " ");
   $: suggestions = buildSuggestions(query, allTags, attached);
+
+  // Text left in the box that was never added: flag it once focus leaves,
+  // and report it so the QSO form can refuse to submit until it's resolved.
+  // (A name the station already has isn't pending: nothing would be lost.)
+  $: pendingTag = station && loadedFor === base && !attached.has(query.toLowerCase()) ? query : "";
+  $: pendingExists = allTags.some(t => t.name.toLowerCase() === query.toLowerCase());
+  $: invalid = !!pendingTag && !focused;
 
   function buildSuggestions(q, tags, have) {
     const ql = q.toLowerCase();
@@ -170,7 +182,8 @@
     } else if (e.key === "Enter") {
       // The form already prevents submit on Enter; pick the highlighted tag.
       e.preventDefault();
-      if (query && suggestions.length) addTag(suggestions[highlight]);
+      if (query && attached.has(query.toLowerCase())) tagInput = ""; // already tagged
+      else if (query && suggestions.length) addTag(suggestions[highlight]);
     } else if (e.key === "Escape") {
       if (open || tagInput) {
         // Don't let the form treat this Escape as "cancel QSO"
@@ -200,8 +213,8 @@
   <!-- Stop input events reaching the QSO form so tag edits don't mark the QSO dirty -->
   <div class="station-row" on:input|stopPropagation>
     <div class="st-field">
-      <label for="station-tag-input">{standalone ? "Tags" : `Tags for ${base}`}</label>
-      <div class="tag-box" class:focused={open}>
+      <label for="station-tag-input" class:invalid>{standalone ? "Tags" : `Tags for ${base}`}</label>
+      <div class="tag-box" class:focused={open} class:invalid>
         {#each station.tags as t (t.id)}
           <span class="chip" style={tagStyle(t)} title={t.name}>
             {t.name}
@@ -216,8 +229,10 @@
             placeholder={station.tags.length ? "Add tag…" : "Add tag (e.g. LICW)…"}
             maxlength="40"
             autocomplete="off"
-            on:focus={() => { open = true; }}
-            on:blur={() => { open = false; }}
+            on:focus={() => { focused = true; open = true; }}
+            on:blur={() => { focused = false; open = false; }}
+            aria-invalid={invalid}
+            aria-describedby={invalid ? "station-tag-error" : undefined}
             on:input={() => { open = true; highlight = 0; }}
             on:keydown={onTagKeydown}
           />
@@ -249,7 +264,11 @@
       <label for="station-notes">{standalone ? "Notes (private)" : `Station notes (private, about ${base} — not this QSO)`}</label>
       <input id="station-notes" type="text" bind:value={notes} on:blur={saveNotes} on:keydown={onNotesKeydown} autocomplete="off" />
     </div>
-    {#if error}<span class="st-error">{error}</span>{/if}
+    {#if invalid}
+      <span class="st-error" id="station-tag-error">
+        “{pendingTag}” wasn't added. Click back in and press Enter to {pendingExists ? "add" : "create"} it, or clear it.
+      </span>
+    {:else if error}<span class="st-error">{error}</span>{/if}
   </div>
 {/if}
 
@@ -311,6 +330,14 @@
   }
   .tag-box.focused {
     border-color: var(--accent);
+  }
+  /* Same treatment as the QSO form's missing required fields */
+  .tag-box.invalid {
+    border-color: #cc4444;
+    box-shadow: inset 3px 0 0 #cc4444;
+  }
+  label.invalid {
+    color: #cc4444;
   }
 
   .tag-input-wrap {
