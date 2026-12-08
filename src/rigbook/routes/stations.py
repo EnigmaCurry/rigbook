@@ -1,0 +1,377 @@
+"""Per-callsign station records: tags and notes.
+
+A Station is one row per operator (base callsign), as opposed to Contact
+which is one row per QSO. Tags are attached to stations; tags marked
+``priority`` drive the Priority section of the Hunting page.
+"""
+
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
+from sqlalchemy import delete, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from rigbook.db import Station, StationTag, Tag, get_session
+from rigbook.normalize import base_callsign
+
+stations_router = APIRouter(prefix="/api/stations", tags=["stations"])
+tags_router = APIRouter(prefix="/api/tags", tags=["tags"])
+
+
+# --- Helpers ---------------------------------------------------------------
+
+
+def _clean_tag_name(name: str) -> str:
+    cleaned = " ".join((name or "").split())
+    if not cleaned:
+        raise HTTPException(status_code=400, detail="Tag name is required")
+    if len(cleaned) > 40:
+        raise HTTPException(status_code=400, detail="Tag name is too long (max 40)")
+    if "/" in cleaned:
+        raise HTTPException(status_code=400, detail="Tag name cannot contain '/'")
+    return cleaned
+
+
+def _require_call(call: str) -> str:
+    base = base_callsign(call)
+    if not base:
+        raise HTTPException(status_code=400, detail="Callsign is required")
+    return base
+
+
+def _tag_dict(tag: Tag, count: int | None = None) -> dict:
+    d = {
+        "id": tag.id,
+        "name": tag.name,
+        "priority": bool(tag.priority),
+        "description": tag.description or "",
+    }
+    if count is not None:
+        d["count"] = count
+    return d
+
+
+async def _get_tag_by_name(name: str, session: AsyncSession) -> Tag | None:
+    # Tag.name uses NOCASE collation, so this match is case-insensitive.
+    return (
+        await session.execute(select(Tag).where(Tag.name == name))
+    ).scalar_one_or_none()
+
+
+async def _get_station(call: str, session: AsyncSession) -> Station | None:
+    return (
+        await session.execute(select(Station).where(Station.call == call))
+    ).scalar_one_or_none()
+
+
+async def _station_tags(station_id: int, session: AsyncSession) -> list[Tag]:
+    rows = await session.execute(
+        select(Tag)
+        .join(StationTag, StationTag.tag_id == Tag.id)
+        .where(StationTag.station_id == station_id)
+        .order_by(Tag.priority.desc(), Tag.name)
+    )
+    return list(rows.scalars().all())
+
+
+async def _station_dict(call: str, session: AsyncSession) -> dict:
+    station = await _get_station(call, session)
+    if not station:
+        return {"call": call, "exists": False, "notes": "", "tags": []}
+    tags = await _station_tags(station.id, session)
+    return {
+        "call": station.call,
+        "exists": True,
+        "notes": station.notes or "",
+        "tags": [_tag_dict(t) for t in tags],
+    }
+
+
+async def _prune_station_if_empty(station: Station, session: AsyncSession) -> None:
+    """Delete a station row once it has neither tags nor notes."""
+    if station.notes:
+        return
+    has_tags = (
+        await session.execute(
+            select(StationTag.id).where(StationTag.station_id == station.id).limit(1)
+        )
+    ).scalar_one_or_none()
+    if has_tags is None:
+        await session.delete(station)
+
+
+async def priority_calls(session: AsyncSession) -> dict[str, list[str]]:
+    """Return {base_call: [priority tag names]} for every priority-tagged station."""
+    rows = await session.execute(
+        select(Station.call, Tag.name)
+        .join(StationTag, StationTag.station_id == Station.id)
+        .join(Tag, Tag.id == StationTag.tag_id)
+        .where(Tag.priority == 1)
+        .order_by(Station.call, Tag.name)
+    )
+    result: dict[str, list[str]] = {}
+    for call, tag_name in rows.all():
+        result.setdefault(call, []).append(tag_name)
+    return result
+
+
+# --- Stations --------------------------------------------------------------
+
+
+@stations_router.get("")
+async def list_stations(
+    tag: list[str] = Query(default=[]),
+    match: str = "any",
+    session: AsyncSession = Depends(get_session),
+):
+    """List stations, optionally filtered by tag name(s).
+
+    ``?tag=LICW&tag=CWOPS`` returns stations with any of those tags;
+    add ``&match=all`` to require every listed tag.
+    """
+    if match not in ("any", "all"):
+        raise HTTPException(status_code=400, detail="match must be 'any' or 'all'")
+
+    query = select(Station).order_by(Station.call)
+    if tag:
+        names = [_clean_tag_name(t) for t in tag]
+        tag_rows = (
+            await session.execute(select(Tag.id).where(Tag.name.in_(names)))
+        ).all()
+        tag_ids = [r[0] for r in tag_rows]
+        if match == "all" and len(tag_ids) < len(set(n.lower() for n in names)):
+            return []  # at least one requested tag doesn't exist
+        if not tag_ids:
+            return []
+        matching = (
+            select(StationTag.station_id)
+            .where(StationTag.tag_id.in_(tag_ids))
+            .group_by(StationTag.station_id)
+        )
+        if match == "all":
+            matching = matching.having(
+                func.count(func.distinct(StationTag.tag_id)) == len(tag_ids)
+            )
+        query = query.where(Station.id.in_(matching))
+
+    stations = (await session.execute(query)).scalars().all()
+
+    # Fetch all tags for the returned stations in one query
+    tags_by_station: dict[int, list[dict]] = {s.id: [] for s in stations}
+    if stations:
+        rows = await session.execute(
+            select(StationTag.station_id, Tag)
+            .join(Tag, Tag.id == StationTag.tag_id)
+            .where(StationTag.station_id.in_(tags_by_station.keys()))
+            .order_by(Tag.priority.desc(), Tag.name)
+        )
+        for station_id, t in rows.all():
+            tags_by_station[station_id].append(_tag_dict(t))
+
+    return [
+        {"call": s.call, "notes": s.notes or "", "tags": tags_by_station[s.id]}
+        for s in stations
+    ]
+
+
+@stations_router.get("/priority")
+async def get_priority_calls(session: AsyncSession = Depends(get_session)):
+    """Map of base callsign -> priority tag names."""
+    return await priority_calls(session)
+
+
+@stations_router.get("/{call:path}/tags")
+async def get_station_tags(call: str, session: AsyncSession = Depends(get_session)):
+    return (await _station_dict(_require_call(call), session))["tags"]
+
+
+class StationTagAdd(BaseModel):
+    name: str
+    create: bool = False
+    priority: bool = False
+
+
+@stations_router.post("/{call:path}/tags")
+async def add_station_tag(
+    call: str, body: StationTagAdd, session: AsyncSession = Depends(get_session)
+):
+    """Attach a tag to a station.
+
+    If the tag doesn't exist yet, it's created when ``create`` is true
+    (with the given ``priority``); otherwise this returns 404.
+    """
+    base = _require_call(call)
+    name = _clean_tag_name(body.name)
+
+    tag = await _get_tag_by_name(name, session)
+    if not tag:
+        if not body.create:
+            raise HTTPException(status_code=404, detail=f"Tag '{name}' not found")
+        tag = Tag(name=name, priority=1 if body.priority else 0)
+        session.add(tag)
+        await session.flush()
+
+    station = await _get_station(base, session)
+    now = datetime.now(timezone.utc)
+    if not station:
+        station = Station(call=base, created_at=now)
+        session.add(station)
+        await session.flush()
+
+    exists = (
+        await session.execute(
+            select(StationTag.id).where(
+                StationTag.station_id == station.id, StationTag.tag_id == tag.id
+            )
+        )
+    ).scalar_one_or_none()
+    if exists is None:
+        session.add(StationTag(station_id=station.id, tag_id=tag.id))
+        station.updated_at = now
+
+    await session.commit()
+    return await _station_dict(base, session)
+
+
+@stations_router.delete("/{call:path}/tags/{tag_name}")
+async def remove_station_tag(
+    call: str, tag_name: str, session: AsyncSession = Depends(get_session)
+):
+    base = _require_call(call)
+    station = await _get_station(base, session)
+    tag = await _get_tag_by_name(_clean_tag_name(tag_name), session)
+    if station and tag:
+        await session.execute(
+            delete(StationTag).where(
+                StationTag.station_id == station.id, StationTag.tag_id == tag.id
+            )
+        )
+        station.updated_at = datetime.now(timezone.utc)
+        await _prune_station_if_empty(station, session)
+        await session.commit()
+    return await _station_dict(base, session)
+
+
+@stations_router.get("/{call:path}")
+async def get_station(call: str, session: AsyncSession = Depends(get_session)):
+    return await _station_dict(_require_call(call), session)
+
+
+class StationUpdate(BaseModel):
+    notes: str | None = None
+
+
+@stations_router.put("/{call:path}")
+async def update_station(
+    call: str, body: StationUpdate, session: AsyncSession = Depends(get_session)
+):
+    base = _require_call(call)
+    station = await _get_station(base, session)
+    notes = (body.notes or "").strip() or None
+    now = datetime.now(timezone.utc)
+    if not station:
+        if notes is None:
+            return await _station_dict(base, session)
+        station = Station(call=base, created_at=now)
+        session.add(station)
+    station.notes = notes
+    station.updated_at = now
+    await session.flush()
+    await _prune_station_if_empty(station, session)
+    await session.commit()
+    return await _station_dict(base, session)
+
+
+# --- Tags ------------------------------------------------------------------
+
+
+@tags_router.get("")
+async def list_tags(session: AsyncSession = Depends(get_session)):
+    """All tags with the number of stations carrying each."""
+    counts = (
+        select(StationTag.tag_id, func.count().label("n"))
+        .group_by(StationTag.tag_id)
+        .subquery()
+    )
+    rows = await session.execute(
+        select(Tag, func.coalesce(counts.c.n, 0))
+        .outerjoin(counts, counts.c.tag_id == Tag.id)
+        .order_by(Tag.priority.desc(), Tag.name)
+    )
+    return [_tag_dict(t, n) for t, n in rows.all()]
+
+
+class TagCreate(BaseModel):
+    name: str
+    priority: bool = False
+    description: str | None = None
+
+
+@tags_router.post("")
+async def create_tag(body: TagCreate, session: AsyncSession = Depends(get_session)):
+    name = _clean_tag_name(body.name)
+    if await _get_tag_by_name(name, session):
+        raise HTTPException(status_code=409, detail=f"Tag '{name}' already exists")
+    tag = Tag(
+        name=name,
+        priority=1 if body.priority else 0,
+        description=(body.description or "").strip() or None,
+    )
+    session.add(tag)
+    await session.commit()
+    return _tag_dict(tag, 0)
+
+
+class TagUpdate(BaseModel):
+    name: str | None = None
+    priority: bool | None = None
+    description: str | None = None
+
+
+@tags_router.patch("/{tag_id}")
+async def update_tag(
+    tag_id: int, body: TagUpdate, session: AsyncSession = Depends(get_session)
+):
+    tag = await session.get(Tag, tag_id)
+    if not tag:
+        raise HTTPException(status_code=404, detail="Tag not found")
+    if body.name is not None:
+        name = _clean_tag_name(body.name)
+        other = await _get_tag_by_name(name, session)
+        if other and other.id != tag.id:
+            raise HTTPException(status_code=409, detail=f"Tag '{name}' already exists")
+        tag.name = name
+    if body.priority is not None:
+        tag.priority = 1 if body.priority else 0
+    if body.description is not None:
+        tag.description = body.description.strip() or None
+    await session.commit()
+    count = (
+        await session.execute(select(func.count()).where(StationTag.tag_id == tag.id))
+    ).scalar() or 0
+    return _tag_dict(tag, count)
+
+
+@tags_router.delete("/{tag_id}")
+async def delete_tag(tag_id: int, session: AsyncSession = Depends(get_session)):
+    tag = await session.get(Tag, tag_id)
+    if not tag:
+        raise HTTPException(status_code=404, detail="Tag not found")
+    station_ids = [
+        r[0]
+        for r in (
+            await session.execute(
+                select(StationTag.station_id).where(StationTag.tag_id == tag_id)
+            )
+        ).all()
+    ]
+    await session.execute(delete(StationTag).where(StationTag.tag_id == tag_id))
+    await session.delete(tag)
+    await session.flush()
+    for sid in station_ids:
+        station = await session.get(Station, sid)
+        if station:
+            await _prune_station_if_empty(station, session)
+    await session.commit()
+    return {"ok": True}

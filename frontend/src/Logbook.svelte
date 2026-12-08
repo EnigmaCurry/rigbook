@@ -3,6 +3,7 @@
   import Autocomplete from "./Autocomplete.svelte";
   import GridMap from "./GridMap.svelte";
   import ParkDetail from "./ParkDetail.svelte";
+  import StationTags from "./StationTags.svelte";
   import { bandColor, bandTextColor } from "./bandColors.js";
   import { parkAward, parkAwardTitle } from "./parkAward.js";
   import { countryFlag, prefixFromRef } from "./countryFlag.js";
@@ -1342,6 +1343,8 @@
       </div>
     </div>
   </div>
+
+  <StationTags {call} />
 
   <div class="form-row">
     <div class="field wide" class:changed={orig && notes !== orig.notes}>

@@ -3,6 +3,7 @@
 import json
 import logging
 import time
+from datetime import datetime, timezone
 
 import pycountry
 from fastapi import APIRouter, Depends
@@ -11,9 +12,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from rigbook.db import GlobalCache, Setting, get_global_session, get_session, resolve_setting
 from rigbook.geo_centers import approx_grid_for_country, approx_grid_for_state
+from rigbook.normalize import base_callsign
+from rigbook.routes.pota import get_spots as get_pota_spots
 from rigbook.routes.qrz import qrz_lookup
 from rigbook.routes.skcc import _ensure_cache as ensure_skcc_cache
+from rigbook.routes.stations import priority_calls
 from rigbook.spots import (
+    freq_to_band,
     hamalert_feed,
     rbn_feed,
     rbn_idle_stopped,
@@ -78,10 +83,42 @@ async def query_spots(
     session: AsyncSession = Depends(get_session),
     gdb: AsyncSession = Depends(get_global_session),
 ):
+    return await _build_spots(
+        session,
+        gdb,
+        source=source,
+        callsign=callsign,
+        mode=mode,
+        band=band,
+        min_freq=min_freq,
+        max_freq=max_freq,
+        skcc=skcc,
+        max_distance=max_distance,
+        limit=limit,
+    )
+
+
+async def _build_spots(
+    session: AsyncSession,
+    gdb: AsyncSession,
+    *,
+    source: str | None = None,
+    callsign: str | None = None,
+    calls: set[str] | None = None,
+    mode: str | None = None,
+    band: str | None = None,
+    min_freq: float | None = None,
+    max_freq: float | None = None,
+    skcc: str | None = None,
+    max_distance: int | None = None,
+    limit: int = 200,
+) -> dict:
+    """Query the live spot cache and enrich with SKCC, distance and QRZ data."""
     bands = {b.strip().lower() for b in band.split(",") if b.strip()} if band else None
     spots = await spot_cache.query(
         source=source,
         callsign=callsign,
+        calls=calls,
         mode=mode,
         bands=bands,
         min_freq=min_freq,
@@ -232,18 +269,14 @@ async def skcc_skimmer(
 
     # Get current qualifying spots from the live cache
     fresh = (
-        await query_spots(
-            source=None,
-            callsign=None,
+        await _build_spots(
+            session,
+            gdb,
             mode="CW",
-            band=None,  # don't filter by band here — filter the snapshot below
-            min_freq=None,
-            max_freq=None,
+            # don't filter by band here — filter the snapshot below
             skcc="required",
             max_distance=max_dist if max_dist > 0 else None,
             limit=200,
-            session=session,
-            gdb=gdb,
         )
     )["spots"]
 
@@ -288,6 +321,15 @@ async def skcc_skimmer(
     results.sort(key=lambda s: s.get("received_at", 0), reverse=True)
     results = results[:limit]
 
+    await _prefetch_locations(results, session, gdb)
+
+    return results
+
+
+async def _prefetch_locations(
+    results: list[dict], session: AsyncSession, gdb: AsyncSession
+) -> None:
+    """Fill in country/state (and an approximate grid) for skimmer cards."""
     # Prefetch QRZ data for spots missing location
     for s in results:
         if not s.get("country") and not s.get("qrz_status"):
@@ -324,6 +366,112 @@ async def skcc_skimmer(
                 s["qrz_grid"] = approx
                 s["qrz_grid_approx"] = True
 
+
+_MODE_NORMALIZE = {
+    "USB": "SSB",
+    "LSB": "SSB",
+    "CW-R": "CW",
+    "CWR": "CW",
+    "RTTY-R": "RTTY",
+}
+
+
+def _norm_mode(mode: str | None) -> str:
+    m = (mode or "").upper()
+    return _MODE_NORMALIZE.get(m, m)
+
+
+def _pota_spot_epoch(spot_time: str | None) -> float:
+    """Convert a POTA spotTime (UTC ISO, usually without 'Z') to epoch seconds."""
+    if not spot_time:
+        return 0.0
+    try:
+        dt = datetime.fromisoformat(spot_time.replace("Z", "+00:00"))
+    except ValueError:
+        return 0.0
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.timestamp()
+
+
+@router.get("/priority")
+async def priority_skimmer(
+    band: str | None = None,
+    pota: bool = True,
+    limit: int = 50,
+    session: AsyncSession = Depends(get_session),
+    gdb: AsyncSession = Depends(get_global_session),
+):
+    """Live spots for stations carrying a priority tag.
+
+    Merges RBN/HamAlert spots with POTA activator spots. When a station
+    shows up in both on the same band, the POTA park info is attached to
+    the RBN spot instead of listing it twice (matched on band and mode).
+    """
+    pmap = await priority_calls(session)
+    if not pmap:
+        return []
+    calls = set(pmap)
+
+    results = (await _build_spots(session, gdb, calls=calls, limit=200))["spots"]
+    for s in results:
+        s["tags"] = pmap.get(base_callsign(s["callsign"]), [])
+        s["pota"] = None
+
+    if pota:
+        by_key = {
+            (base_callsign(s["callsign"]), s.get("band"), _norm_mode(s.get("mode"))): s
+            for s in results
+        }
+        for p in await get_pota_spots():
+            call = (p.get("activator") or "").upper()
+            base = base_callsign(call)
+            if base not in calls:
+                continue
+            try:
+                freq = float(p.get("frequency") or 0)
+            except (TypeError, ValueError):
+                freq = 0.0
+            p_band = freq_to_band(freq)
+            park = {
+                "reference": p.get("reference") or "",
+                "name": p.get("name") or "",
+                "locationDesc": p.get("locationDesc") or "",
+                "grid4": p.get("grid4") or "",
+            }
+            p_mode = (p.get("mode") or "").upper()
+            key = (base, p_band, _norm_mode(p_mode))
+            existing = by_key.get(key)
+            if existing is not None:
+                existing["pota"] = park
+                continue
+            entry = {
+                "callsign": call,
+                "frequency": round(freq, 1),
+                "mode": p_mode,
+                "band": p_band,
+                "source": "POTA",
+                "received_at": _pota_spot_epoch(p.get("spotTime")),
+                "comment": p.get("comments") or "",
+                "spotter_count": 0,
+                "distance_mi": None,
+                "closest_snr": None,
+                "skcc": None,
+                "tags": pmap.get(base, []),
+                "pota": park,
+                "country": "",
+                "qrz_state": "",
+            }
+            by_key[key] = entry
+            results.append(entry)
+
+    bands = {b.strip().lower() for b in band.split(",") if b.strip()} if band else None
+    if bands:
+        results = [s for s in results if s.get("band") in bands]
+
+    results.sort(key=lambda s: s.get("received_at") or 0, reverse=True)
+    results = results[:limit]
+    await _prefetch_locations(results, session, gdb)
     return results
 
 

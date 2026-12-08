@@ -1,4 +1,5 @@
 <script>
+  import TagManager from "./TagManager.svelte";
   import { onMount, onDestroy, createEventDispatcher, tick } from "svelte";
   import { TILE_THEMES, resolveTileConfig } from "./mapTiles.js";
   import { storageGet, storageSet } from "./storage.js";
@@ -1877,6 +1878,11 @@
         Enable POTA
       </label>
     </div>
+  </section>
+
+  <section class="settings-section">
+    <h3>Station Tags</h3>
+    <TagManager />
   </section>
 
   <section class="settings-section">

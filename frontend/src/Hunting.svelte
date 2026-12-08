@@ -5,6 +5,7 @@
   import { parkAward, parkAwardTitle } from "./parkAward.js";
   import ParkDetail from "./ParkDetail.svelte";
   import SkccSkimmer from "./SkccSkimmer.svelte";
+  import PrioritySkimmer from "./PrioritySkimmer.svelte";
   import Icon from "@iconify/svelte";
   import iconPause from "@iconify-icons/twemoji/pause-button";
   import iconPlay from "@iconify-icons/twemoji/play-button";
@@ -31,6 +32,7 @@
   let workedTodayKeys = new Set();
   let workedTodayCwKeys = new Set();
   let skimmerBands = [];
+  let prioritySkimmer;
 
   // Park modal state
   let modalParkRef = null;
@@ -333,6 +335,7 @@
   }
 
   export function refreshAwards() {
+    prioritySkimmer?.refresh();
     fetchMyParks();
     fetchCallCounts();
     fetchTodayPota();
@@ -400,6 +403,10 @@
       <button class="btn-pause" on:click={() => { paused = !paused; localStorage.setItem("huntingPaused", paused); }}>{#if paused}<Icon icon={iconPlay} width={14} /> Resume{:else}<Icon icon={iconPause} width={14} /> Pause{/if}</button>
     </div>
   </div>
+
+  {#if spotsEnabled || potaEnabled}
+    <PrioritySkimmer bind:this={prioritySkimmer} filterMode={filterMode} filterBands={filterBands} {potaEnabled} {paused} on:tune on:addqso />
+  {/if}
 
   {#if skccSkimmerEnabled && spotsEnabled}
     <SkccSkimmer filterMode={filterMode} filterBands={filterBands} workedTodayKeys={workedTodayCwKeys} {potaEnabled} {paused} on:tune on:addqso />
