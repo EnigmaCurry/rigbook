@@ -26,6 +26,9 @@
    *  enabled tag it's what its section shows; for a disabled one, how many
    *  spots carry the tag (after the band/mode/POTA filters). */
   export let counts = {};
+  /** Out: spots in enabled sections whose station is activating on POTA,
+   *  i.e. what "Activators only in POTA" hides (or would hide, if off). */
+  export let activatorCount = 0;
 
   let spots = [];
   let pollInterval;
@@ -76,6 +79,17 @@
   $: dropActivators = deprioritizePota && potaEnabled;
   $: grouped = group(spots, sections, dropActivators, filterMode);
   $: counts = countAll(spots, allTags, grouped, dropActivators, filterMode);
+  $: activatorCount = potaEnabled ? countActivators(spots, sections, filterMode) : 0;
+
+  function countActivators(all, secs, mode) {
+    const enabled = new Set(secs.map(t => t.id));
+    let n = 0;
+    for (const s of all) {
+      if (!s.on_pota || !visible(s, false, mode)) continue;
+      if ((s.tags || []).some(t => enabled.has(t.id))) n++;
+    }
+    return n;
+  }
 
   function visible(s, dropActs, mode) {
     if (dropActs && s.on_pota) return false;

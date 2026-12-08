@@ -11,6 +11,8 @@
   export let counts = {};
   export let potaEnabled = false;
   export let deprioritizePota = false;
+  /** Spots in enabled sections whose station is activating on POTA */
+  export let activatorCount = 0;
 
   const dispatch = createEventDispatcher();
 
@@ -111,9 +113,10 @@
       {/each}
     </div>
     {#if potaEnabled}
-      <label class="pota-toggle" title="Tagged stations who are activating a park show only in the POTA list, not in their tag sections">
+      <label class="pota-toggle" title="Tagged stations who are activating a park show only in the POTA list, not in their tag sections. {activatorCount} spot{activatorCount === 1 ? '' : 's'} in your enabled sections {deprioritizePota ? (activatorCount === 1 ? 'is' : 'are') + ' hidden' : 'would be hidden'}.">
         <input type="checkbox" checked={deprioritizePota} on:change={e => dispatch("deprioritize", e.target.checked)} />
         Activators only in POTA
+        <span class="count" class:zero={!activatorCount}>{deprioritizePota ? `${activatorCount} hidden` : activatorCount}</span>
       </label>
     {/if}
   </div>
@@ -193,6 +196,9 @@
     opacity: 0.6;
   }
 
+  .pota-toggle .count {
+    background: rgba(127, 127, 127, 0.2);
+  }
   .pota-toggle {
     display: inline-flex;
     align-items: center;

@@ -44,6 +44,7 @@
   let enabledTagIds = new Set();
   let deprioritizePota = false;
   let tagCounts = {};
+  let activatorCount = 0;
   let tagPrefsLoaded = false;
 
   $: tagsById = Object.fromEntries(allTags.map(t => [t.id, t]));
@@ -484,6 +485,7 @@
       counts={tagCounts}
       {potaEnabled}
       {deprioritizePota}
+      {activatorCount}
       on:toggle={e => toggleTagSection(e.detail)}
       on:reorder={e => { tagOrder = e.detail; saveTagPrefs(); }}
       on:deprioritize={e => { deprioritizePota = e.detail; saveTagPrefs(); }}
@@ -491,7 +493,7 @@
   {/if}
 
   {#if spotsEnabled || potaEnabled}
-    <TagSkimmers bind:this={tagSkimmers} bind:counts={tagCounts} sections={enabledSections} allTags={orderedTags} {deprioritizePota} filterMode={filterMode} filterBands={filterBands} {potaEnabled} {paused} on:tune on:addqso on:openstation />
+    <TagSkimmers bind:this={tagSkimmers} bind:counts={tagCounts} bind:activatorCount sections={enabledSections} allTags={orderedTags} {deprioritizePota} filterMode={filterMode} filterBands={filterBands} {potaEnabled} {paused} on:tune on:addqso on:openstation />
   {/if}
 
   {#if skccSkimmerEnabled && spotsEnabled}
