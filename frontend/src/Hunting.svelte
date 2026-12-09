@@ -11,7 +11,7 @@
   import StationPage from "./StationPage.svelte";
   import { tick } from "svelte";
   import { fade } from "svelte/transition";
-  import { zoomFrom, takeZoomOrigin, flashOrigin } from "./zoomOrigin.js";
+  import { zoomFrom, setZoomOrigin, takeZoomOrigin, flashOrigin } from "./zoomOrigin.js";
   import Icon from "@iconify/svelte";
   import iconPause from "@iconify-icons/twemoji/pause-button";
   import iconPlay from "@iconify-icons/twemoji/play-button";
@@ -424,7 +424,16 @@
     } catch {}
   }
 
+  let parkModalOrigin = null; // spot card the park modal zooms from/to
+
+  // Open the park modal from a click on a spot card (zooms out of that card)
+  function openParkModalFrom(e, ref) {
+    setZoomOrigin(e.currentTarget.closest(".card"));
+    openParkModal(ref);
+  }
+
   async function openParkModal(ref) {
+    if (!modalParkRef) parkModalOrigin = takeZoomOrigin();
     modalParkRef = ref;
     modalParkDetail = null;
     modalParkLoading = true;
@@ -442,6 +451,13 @@
     modalParkRef = null;
     modalParkDetail = null;
     modalParkLoading = false;
+  }
+
+  // After the zoom back into the card, pulse it so it's easy to spot
+  function onParkModalClosed() {
+    const card = parkModalOrigin;
+    parkModalOrigin = null;
+    flashOrigin(card);
   }
 
   function onModalKeydown(e) {
@@ -565,10 +581,10 @@
           </div>
           <!-- svelte-ignore a11y-click-events-have-key-events -->
           <!-- svelte-ignore a11y-no-static-element-interactions -->
-          <div class="park-name clickable" on:click={() => openParkModal(spot.reference)}>{spot.name || spot.reference}</div>
+          <div class="park-name clickable" on:click={e => openParkModalFrom(e, spot.reference)}>{spot.name || spot.reference}</div>
           <!-- svelte-ignore a11y-click-events-have-key-events -->
           <!-- svelte-ignore a11y-no-static-element-interactions -->
-          <div class="park-ref" title="{myParkQsos[spot.reference] ? parkQsoTitle(myParkQsos[spot.reference], spot.reference) : ''}">{#if myParkQsos[spot.reference]}{parkAward(myParkQsos[spot.reference].count)}{/if}<span class="clickable" on:click={() => openParkModal(spot.reference)}>{spot.reference}</span> — {spot.locationDesc}</div>
+          <div class="park-ref" title="{myParkQsos[spot.reference] ? parkQsoTitle(myParkQsos[spot.reference], spot.reference) : ''}">{#if myParkQsos[spot.reference]}{parkAward(myParkQsos[spot.reference].count)}{/if}<span class="clickable" on:click={e => openParkModalFrom(e, spot.reference)}>{spot.reference}</span> — {spot.locationDesc}</div>
           <div class="card-details">
             <!-- svelte-ignore a11y-click-events-have-key-events -->
             <!-- svelte-ignore a11y-no-static-element-interactions -->
@@ -594,10 +610,10 @@
 {#if modalParkRef}
   <!-- svelte-ignore a11y-click-events-have-key-events -->
   <!-- svelte-ignore a11y-no-static-element-interactions -->
-  <div class="modal-backdrop" on:click={closeParkModal}>
+  <div class="modal-backdrop" on:click={closeParkModal} transition:fade={{ duration: 200 }}>
     <!-- svelte-ignore a11y-click-events-have-key-events -->
     <!-- svelte-ignore a11y-no-static-element-interactions -->
-    <div class="modal-content" on:click|stopPropagation on:keydown={onModalKeydown}>
+    <div class="modal-content" on:click|stopPropagation on:keydown={onModalKeydown} transition:zoomFrom={{ origin: parkModalOrigin }} on:outroend={onParkModalClosed}>
       <button class="modal-close" on:click={closeParkModal}>X</button>
       {#if modalParkLoading}
         <p class="status">Loading park details...</p>
