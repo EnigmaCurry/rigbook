@@ -566,3 +566,136 @@ async def test_qrz_alias_calls_is_best_effort(monkeypatch):
     assert await qrz_alias_calls("WA7PGE", None, None) == set()
     monkeypatch.setattr(qrz_routes, "qrz_lookup", boom)
     assert await qrz_alias_calls("WA7PGE", None, None) == set()
+
+
+# ---------------------------------------------------------------------------
+# Bulk tagging
+# ---------------------------------------------------------------------------
+
+
+def _bulk(client, calls, tags, remove=False, dry_run=True):
+    return client.post(
+        "/api/tags/bulk",
+        json={
+            "calls": calls,
+            "tags": tags,
+            "remove_from_others": remove,
+            "dry_run": dry_run,
+        },
+    )
+
+
+def _tag_names(client, call):
+    return sorted(t["name"] for t in client.get(f"/api/stations/{call}").json()["tags"])
+
+
+def test_bulk_dry_run_changes_nothing(client):
+    r = _bulk(client, "K7DEMO W1TEST, n4fake", ["LICW"])
+    assert r.status_code == 200
+    data = r.json()
+    assert data["dry_run"] is True
+    assert data["recognized"] == 3
+    assert data["new_stations"] == 3
+    assert data["tags"] == [
+        {
+            "name": "LICW",
+            "exists": False,
+            "add": 3,
+            "already": 0,
+            "remove": 0,
+            "remove_calls": [],
+        }
+    ]
+    assert client.get("/api/tags").json() == []
+    assert client.get("/api/stations").json() == []
+
+
+def test_bulk_apply_creates_tags_and_stations(client):
+    _tag(client, "K7DEMO", "LICW")
+    client.put("/api/stations/W1TEST", json={"notes": "existing station"})
+    r = _bulk(
+        client, "K7DEMO\nW1TEST\nN4FAKE/P\nnot-a-call", ["licw", "CWops"], dry_run=False
+    )
+    data = r.json()
+    assert data["dry_run"] is False
+    assert data["calls"] == ["K7DEMO", "W1TEST", "N4FAKE"]
+    assert data["ignored"] == ["NOT-A-CALL"]
+    assert data["new_stations"] == 1  # only N4FAKE was new
+    by_name = {t["name"]: t for t in data["tags"]}
+    assert by_name["LICW"] == {
+        "name": "LICW",
+        "exists": True,
+        "add": 2,
+        "already": 1,
+        "remove": 0,
+        "remove_calls": [],
+    }
+    assert by_name["CWops"]["exists"] is False and by_name["CWops"]["add"] == 3
+
+    for call in ("K7DEMO", "W1TEST", "N4FAKE"):
+        assert _tag_names(client, call) == ["CWops", "LICW"]
+    assert client.get("/api/stations/W1TEST").json()["notes"] == "existing station"
+    counts = {t["name"]: t["count"] for t in client.get("/api/tags").json()}
+    assert counts == {"CWops": 3, "LICW": 3}
+
+
+def test_bulk_apply_is_idempotent(client):
+    _bulk(client, "K7DEMO W1TEST", ["LICW"], dry_run=False)
+    data = _bulk(client, "K7DEMO W1TEST", ["LICW"], dry_run=False).json()
+    assert data["tags"][0]["add"] == 0 and data["tags"][0]["already"] == 2
+    assert client.get("/api/tags").json()[0]["count"] == 2
+
+
+def test_bulk_remove_from_others(client):
+    for call in ("K7DEMO", "W1TEST", "N4FAKE", "AC0DEMO"):
+        _tag(client, call, "LICW")
+    _tag(client, "N4FAKE", "FISTS")  # keeps its other tag
+    client.put("/api/stations/AC0DEMO", json={"notes": "keep me"})
+
+    preview = _bulk(client, "K7DEMO KD9SMPL", ["LICW"], remove=True).json()
+    t = preview["tags"][0]
+    assert (t["add"], t["already"], t["remove"]) == (1, 1, 3)
+    assert t["remove_calls"] == ["AC0DEMO", "N4FAKE", "W1TEST"]
+    assert client.get("/api/tags").json()[1]["count"] == 4  # dry run: unchanged
+
+    _bulk(client, "K7DEMO KD9SMPL", ["LICW"], remove=True, dry_run=False)
+    licw = [s["call"] for s in client.get("/api/stations?tag=LICW").json()]
+    assert licw == ["K7DEMO", "KD9SMPL"]
+    # W1TEST lost its only tag -> pruned; N4FAKE keeps FISTS; AC0DEMO keeps its notes
+    assert client.get("/api/stations/W1TEST").json()["exists"] is False
+    assert _tag_names(client, "N4FAKE") == ["FISTS"]
+    ac0 = client.get("/api/stations/AC0DEMO").json()
+    assert ac0["exists"] is True and ac0["tags"] == []
+
+
+def test_bulk_remove_only_touches_listed_tags(client):
+    _tag(client, "W1TEST", "LICW")
+    _tag(client, "W1TEST", "CWops")
+    _bulk(client, "K7DEMO", ["LICW"], remove=True, dry_run=False)
+    assert _tag_names(client, "W1TEST") == ["CWops"]
+
+
+def test_bulk_large_list(client):
+    calls = [
+        f"K{d}{a}{b}{c}"
+        for d in range(10)
+        for a in "ABCDE"
+        for b in "FGHIJ"
+        for c in "KLMN"
+    ]
+    assert len(calls) == 1000
+    data = _bulk(client, "\n".join(calls), ["BIGLIST"], dry_run=False).json()
+    assert data["recognized"] == 1000 and data["tags"][0]["add"] == 1000
+    assert client.get("/api/tags").json()[0]["count"] == 1000
+    data = _bulk(
+        client, "\n".join(calls[:10]), ["BIGLIST"], remove=True, dry_run=False
+    ).json()
+    assert data["tags"][0]["remove"] == 990
+    assert client.get("/api/tags").json()[0]["count"] == 10
+
+
+def test_bulk_errors(client):
+    assert _bulk(client, "no calls here", ["LICW"]).status_code == 400
+    assert _bulk(client, "K7DEMO", []).status_code == 400
+    assert _bulk(client, "K7DEMO", ["  "]).status_code == 400
+    assert _bulk(client, "K7DEMO", ["A/B"]).status_code == 400

@@ -21,7 +21,7 @@ from rigbook.db import (
     get_global_session,
     get_session,
 )
-from rigbook.normalize import base_callsign
+from rigbook.normalize import base_callsign, parse_callsign_list
 from rigbook.routes.contacts import ContactResponse
 
 stations_router = APIRouter(prefix="/api/stations", tags=["stations"])
@@ -453,3 +453,125 @@ async def delete_tag(tag_id: int, session: AsyncSession = Depends(get_session)):
             await _prune_station_if_empty(station, session)
     await session.commit()
     return {"ok": True}
+
+
+# --- Bulk tagging ------------------------------------------------------------
+
+_CHUNK = 500  # stay well under SQLite's bound-parameter limit
+
+
+def _chunks(items: list, size: int = _CHUNK):
+    for i in range(0, len(items), size):
+        yield items[i : i + size]
+
+
+class BulkTag(BaseModel):
+    calls: str  # free-form text: one or many callsigns, any separators
+    tags: list[str]
+    remove_from_others: bool = False
+    dry_run: bool = True
+
+
+@tags_router.post("/bulk")
+async def bulk_tag(body: BulkTag, session: AsyncSession = Depends(get_session)):
+    """Tag every callsign in a list with one or more tags.
+
+    Missing tags and stations are created. With ``remove_from_others``, each
+    tag is also removed from every station that is *not* in the list.
+    ``dry_run`` (the default) reports what would change without changing
+    anything; the real run uses the same code path, in one transaction.
+    """
+    calls, ignored = parse_callsign_list(body.calls)
+    if not calls:
+        raise HTTPException(status_code=400, detail="No callsigns recognized")
+    names: list[str] = []
+    for n in body.tags:
+        name = _clean_tag_name(n)
+        if name.lower() not in {x.lower() for x in names}:
+            names.append(name)
+    if not names:
+        raise HTTPException(status_code=400, detail="Choose at least one tag")
+
+    callset = set(calls)
+    stations: dict[str, Station] = {}
+    for chunk in _chunks(calls):
+        rows = await session.execute(select(Station).where(Station.call.in_(chunk)))
+        for s in rows.scalars().all():
+            stations[s.call] = s
+    new_station_calls = sorted(callset - set(stations))
+
+    results = []
+    touched_station_ids: set[int] = set()
+    for name in names:
+        tag = await _get_tag_by_name(name, session)
+        tagged: dict[str, int] = {}  # call -> station id, stations carrying this tag
+        if tag:
+            rows = await session.execute(
+                select(Station.call, Station.id)
+                .join(StationTag, StationTag.station_id == Station.id)
+                .where(StationTag.tag_id == tag.id)
+            )
+            tagged = dict(rows.all())
+        to_add = [c for c in calls if c not in tagged]
+        already = len(callset) - len(to_add)
+        to_remove = sorted(set(tagged) - callset) if body.remove_from_others else []
+        results.append(
+            {
+                "name": tag.name if tag else name,
+                "exists": tag is not None,
+                "add": len(to_add),
+                "already": already,
+                "remove": len(to_remove),
+                "remove_calls": to_remove,
+            }
+        )
+        if body.dry_run:
+            continue
+
+        if not tag:
+            tag = Tag(name=name)
+            session.add(tag)
+            await session.flush()
+        now = datetime.now(timezone.utc)
+        for c in to_add:
+            station = stations.get(c)
+            if station is None:
+                station = Station(call=c, created_at=now)
+                session.add(station)
+                await session.flush()
+                stations[c] = station
+            station.updated_at = now
+            session.add(StationTag(station_id=station.id, tag_id=tag.id))
+        if to_remove:
+            ids = [tagged[c] for c in to_remove]
+            for chunk in _chunks(ids):
+                await session.execute(
+                    delete(StationTag).where(
+                        StationTag.tag_id == tag.id, StationTag.station_id.in_(chunk)
+                    )
+                )
+            touched_station_ids.update(ids)
+
+    if not body.dry_run:
+        await session.flush()
+        # Stations that lost their last tag and have no notes go away
+        for chunk in _chunks(sorted(touched_station_ids)):
+            rows = await session.execute(
+                select(Station).where(
+                    Station.id.in_(chunk),
+                    ~Station.id.in_(select(StationTag.station_id)),
+                )
+            )
+            for station in rows.scalars().all():
+                if not station.notes:
+                    await session.delete(station)
+        await session.commit()
+
+    return {
+        "dry_run": body.dry_run,
+        "recognized": len(calls),
+        "calls": calls,
+        "ignored": ignored,
+        "new_stations": len(new_station_calls),
+        "tags": results,
+    }

@@ -1,5 +1,6 @@
 <script>
   import TagManager from "./TagManager.svelte";
+  import BulkTagTool from "./BulkTagTool.svelte";
   import { onMount, onDestroy, createEventDispatcher, tick } from "svelte";
   import { TILE_THEMES, resolveTileConfig } from "./mapTiles.js";
   import { storageGet, storageSet } from "./storage.js";
@@ -147,6 +148,8 @@
   // Store global default values for use as placeholders
   let globalPlaceholders = {};
 
+  let tagManager;
+  let bulkTagTool;
   const validTabs = ["station", "features", "tags", "appearance", "updates", "data", "global"];
   let activeTab = (initialTab && validTabs.includes(initialTab)) ? initialTab : "station";
   let settingsLoaded = false;
@@ -2002,7 +2005,11 @@
   <div class="tab-scroll"><div class="tab-content" use:masonry>
   <section class="settings-section">
     <h3>Station Tags</h3>
-    <TagManager />
+    <TagManager bind:this={tagManager} on:changed={() => bulkTagTool?.reloadTags()} />
+  </section>
+  <section class="settings-section">
+    <h3>Bulk Tag</h3>
+    <BulkTagTool bind:this={bulkTagTool} on:applied={() => tagManager?.load()} />
   </section>
   </div></div>
   {/if}
