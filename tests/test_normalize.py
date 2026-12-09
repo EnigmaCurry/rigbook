@@ -148,3 +148,41 @@ class TestNormalizeContactFields:
         assert result["country"] == "Canada"
         assert result["state"] == "ON"
         assert result["dxcc"] == 1
+
+
+# ---------------------------------------------------------------------------
+# parse_callsign_list
+# ---------------------------------------------------------------------------
+
+from rigbook.normalize import parse_callsign_list  # noqa: E402
+
+
+class TestParseCallsignList:
+    def test_any_separators_and_dedupe(self):
+        calls, ignored = parse_callsign_list("w1aw, K7DEMO;VE3ABC\nW1AW  N0CALL|2E0ABC")
+        assert calls == ["W1AW", "K7DEMO", "VE3ABC", "N0CALL", "2E0ABC"]
+        assert ignored == []
+
+    def test_portable_reduced_to_base(self):
+        calls, _ = parse_callsign_list("K7DEMO/P VE3/W1TEST K7DEMO")
+        assert calls == ["K7DEMO", "W1TEST"]
+
+    def test_roster_csv_junk_is_ignored(self):
+        text = 'call,name,skcc\n"W1TEST","Pat Example","12345C"\nN4FAKE,Sam,678T'
+        calls, ignored = parse_callsign_list(text)
+        assert calls == ["W1TEST", "N4FAKE"]
+        assert "PAT" in ignored and "12345C" in ignored and "678T" in ignored
+        assert "CALL" in ignored
+
+    def test_unusual_but_valid_prefixes(self):
+        calls, _ = parse_callsign_list("9A1A HB9ABC 4X4AB E21ABC JA1XYZ N7A")
+        assert calls == ["9A1A", "HB9ABC", "4X4AB", "E21ABC", "JA1XYZ", "N7A"]
+
+    def test_grids_and_numbers_rejected(self):
+        calls, ignored = parse_callsign_list("CN87 12345 ABC 7")
+        assert calls == []
+        assert ignored == ["CN87", "12345", "ABC", "7"]
+
+    def test_empty(self):
+        assert parse_callsign_list("") == ([], [])
+        assert parse_callsign_list(None) == ([], [])

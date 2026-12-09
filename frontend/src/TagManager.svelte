@@ -2,7 +2,7 @@
   // Create, rename, recolor and delete station tags; see who carries each.
   // Colors default to one derived from the name (tagColors.js); a swatch
   // opens a picker to override it.
-  import { onMount, onDestroy } from "svelte";
+  import { onMount, onDestroy, createEventDispatcher } from "svelte";
   import "vanilla-colorful/hex-color-picker.js";
   import { defaultTagColor, tagColor, tagStyle } from "./tagColors.js";
 
@@ -20,8 +20,10 @@
   let colorTimer;
 
   const HEX = /^#[0-9a-f]{6}$/i;
+  const dispatch = createEventDispatcher();
 
-  async function load() {
+  /** Reload the tag list (e.g. after a bulk change elsewhere). */
+  export async function load() {
     try {
       const res = await fetch("/api/tags");
       if (res.ok) tags = await res.json();
@@ -42,6 +44,7 @@
     if (!res.ok) { error = data.detail || "Could not create tag"; return; }
     newName = "";
     await load();
+    dispatch("changed");
   }
 
   async function patchTag(id, body) {
@@ -55,6 +58,7 @@
       const data = await res.json();
       if (!res.ok) { error = data.detail || "Could not update tag"; return null; }
       tags = tags.map(t => (t.id === id ? data : t));
+      if (body.name !== undefined) dispatch("changed");
       return data;
     } catch {
       error = "Could not update tag";
@@ -91,6 +95,7 @@
     if (expandedId === tag.id) expandedId = null;
     if (colorId === tag.id) colorId = null;
     await load();
+    dispatch("changed");
   }
 
   // --- Members ---

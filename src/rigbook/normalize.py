@@ -6,6 +6,8 @@ Canonical formats:
   - dxcc: integer DXCC entity code (e.g. 291)
 """
 
+import re
+
 import pycountry
 
 from rigbook.dxcc import DXCC_ENTITIES, ISO_TO_DXCC
@@ -219,3 +221,39 @@ def base_callsign(call: str | None) -> str:
     if not candidates:
         return parts[0]
     return max(candidates, key=len)
+
+
+# Callsign shape: 1-2 char prefix (letters, or digit+letter, or letter+digit),
+# 1-2 digits, then a 1-4 letter suffix. Accepts W1AW, K7DEMO, VE3ABC, 9A1A,
+# 2E0ABC, HB9ABC, 4X4AB; rejects names, numbers like SKCC "12345C", grids
+# like "CN87".
+_CALLSIGN_RE = re.compile(r"^(?:[A-Z]{1,2}|[0-9][A-Z]|[A-Z][0-9])[0-9]{1,2}[A-Z]{1,4}$")
+_LIST_SPLIT_RE = re.compile(r"[\s,;|]+")
+_TOKEN_STRIP = "\"'`()[]{}<>.:"
+
+
+def parse_callsign_list(text: str | None) -> tuple[list[str], list[str]]:
+    """Pull base callsigns out of free-form text (a pasted list or CSV).
+
+    Tokens may be separated by whitespace, commas, semicolons or pipes.
+    Each token is reduced with base_callsign() (so W1ABC/P -> W1ABC) and
+    kept if it looks like a callsign. Returns (callsigns, ignored), both
+    de-duplicated in first-seen order.
+    """
+    calls: list[str] = []
+    ignored: list[str] = []
+    seen_calls: set[str] = set()
+    seen_ignored: set[str] = set()
+    for raw in _LIST_SPLIT_RE.split((text or "").upper()):
+        tok = raw.strip(_TOKEN_STRIP)
+        if not tok:
+            continue
+        base = base_callsign(tok)
+        if base and _CALLSIGN_RE.match(base):
+            if base not in seen_calls:
+                seen_calls.add(base)
+                calls.append(base)
+        elif tok not in seen_ignored:
+            seen_ignored.add(tok)
+            ignored.append(tok)
+    return calls, ignored
