@@ -140,7 +140,7 @@
 
 <label class="remove-opt">
   <input type="checkbox" bind:checked={removeOthers} />
-  Also remove {selected.length === 1 ? "this tag" : "these tags"} from stations <strong>not</strong> in the list
+  <span>Also remove {selected.length === 1 ? "this tag" : "these tags"} from stations <strong>not</strong> in the list</span>
 </label>
 
 <div class="actions">
@@ -226,10 +226,11 @@
     padding: 0 0.3rem; border-radius: 3px; background: rgba(0, 0, 0, 0.25);
   }
 
-  .remove-opt { display: flex; align-items: center; gap: 0.4rem; font-size: 0.85rem; color: var(--text); margin-bottom: 0.75rem; cursor: pointer; }
+  .remove-opt { display: flex; align-items: flex-start; gap: 0.4rem; line-height: 1.35; font-size: 0.85rem; color: var(--text); margin-bottom: 0.75rem; cursor: pointer; }
 
   .actions { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
   .error { color: var(--accent-error, #cc4444); font-size: 0.8rem; }
+  .remove-opt input { margin: 0.15rem 0 0; flex-shrink: 0; }
   .link { background: none; border: none; padding: 0; font: inherit; font-size: 0.8rem; color: var(--accent); cursor: pointer; }
   .link:hover { text-decoration: underline; }
 
