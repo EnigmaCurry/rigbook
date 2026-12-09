@@ -10,6 +10,8 @@
   import CardCall from "./CardCall.svelte";
   import StationPage from "./StationPage.svelte";
   import { tick } from "svelte";
+  import { fade } from "svelte/transition";
+  import { zoomFrom, takeZoomOrigin, flashOrigin } from "./zoomOrigin.js";
   import Icon from "@iconify/svelte";
   import iconPause from "@iconify-icons/twemoji/pause-button";
   import iconPlay from "@iconify-icons/twemoji/play-button";
@@ -111,8 +113,11 @@
   // Station modal: opened from card callsigns so Hunting (spots, scroll
   // position, new-spot highlights) stays alive underneath.
   let stationModalCall = null;
+  let stationModalOrigin = null; // spot card the modal zooms from/to
 
   async function openStationModal(call) {
+    // Switching stations inside an open modal keeps the original card
+    if (!stationModalCall) stationModalOrigin = takeZoomOrigin();
     stationModalCall = call;
     await tick();
     document.querySelector(".station-modal .btn-back")?.focus();
@@ -120,6 +125,15 @@
 
   function closeStationModal() {
     stationModalCall = null;
+  }
+
+  // After the zoom back into the card: pulse it and return keyboard focus
+  function onStationModalClosed() {
+    const card = stationModalOrigin;
+    stationModalOrigin = null;
+    if (!card?.isConnected) return;
+    flashOrigin(card);
+    card.querySelector("a.call-link")?.focus({ preventScroll: true });
   }
 
   function onWindowKeydown(e) {
@@ -601,11 +615,11 @@
 {#if stationModalCall}
   <!-- svelte-ignore a11y-click-events-have-key-events -->
   <!-- svelte-ignore a11y-no-static-element-interactions -->
-  <div class="modal-backdrop" on:click={closeStationModal}>
+  <div class="modal-backdrop" on:click={closeStationModal} transition:fade={{ duration: 200 }}>
     <!-- Click handler only keeps clicks inside from closing the modal -->
     <!-- svelte-ignore a11y-click-events-have-key-events -->
     <!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
-    <div class="modal-content station-modal" role="dialog" aria-modal="true" aria-label="Station {stationModalCall}" on:click|stopPropagation>
+    <div class="modal-content station-modal" role="dialog" aria-modal="true" aria-label="Station {stationModalCall}" on:click|stopPropagation transition:zoomFrom={{ origin: stationModalOrigin }} on:outroend={onStationModalClosed}>
       <StationPage
         modal
         call={stationModalCall}
@@ -874,6 +888,15 @@
     max-width: 1100px;
     max-height: 88vh;
     padding: 0.75rem 1.25rem 1rem;
+  }
+
+  /* Pulse on the spot card a station modal just closed back into */
+  :global(.zoom-origin-flash) {
+    animation: zoom-origin-flash 0.9s ease-out;
+  }
+  @keyframes -global-zoom-origin-flash {
+    0% { box-shadow: 0 0 0 3px var(--accent); }
+    100% { box-shadow: 0 0 0 3px transparent; }
   }
 
   .modal-close {

@@ -3,6 +3,7 @@
   // "+" button starts a QSO from the spot (hidden once worked today).
   // Color/size come from the parent's wrapper class.
   import { createEventDispatcher } from "svelte";
+  import { setZoomOrigin } from "./zoomOrigin.js";
 
   export let call = "";
   export let worked = false;
@@ -16,7 +17,7 @@
   <a
     class="call-link"
     href="#/station/{encodeURIComponent(upper)}"
-    on:click|preventDefault={() => dispatch("open", upper)}
+    on:click|preventDefault={e => { setZoomOrigin(e.currentTarget.closest(".card") || e.currentTarget); dispatch("open", upper); }}
     title={worked ? `Already worked today. Open station page for ${upper}` : `Open station page for ${upper}`}
   >{call}<slot /></a>
   {#if !worked}
