@@ -1,4 +1,5 @@
 <script>
+  import TagManager from "./TagManager.svelte";
   import { onMount, onDestroy, createEventDispatcher, tick } from "svelte";
   import { TILE_THEMES, resolveTileConfig } from "./mapTiles.js";
   import { storageGet, storageSet } from "./storage.js";
@@ -146,7 +147,7 @@
   // Store global default values for use as placeholders
   let globalPlaceholders = {};
 
-  const validTabs = ["station", "features", "appearance", "updates", "data", "global"];
+  const validTabs = ["station", "features", "tags", "appearance", "updates", "data", "global"];
   let activeTab = (initialTab && validTabs.includes(initialTab)) ? initialTab : "station";
   let settingsLoaded = false;
 
@@ -1751,6 +1752,7 @@
   <div class="tab-bar">
     <button class="tab" class:active={activeTab === "station"} on:click={() => switchTab("station")}>Station</button>
     <button class="tab" class:active={activeTab === "features"} on:click={() => switchTab("features")}>Features</button>
+    <button class="tab" class:active={activeTab === "tags"} on:click={() => switchTab("tags")}>Tags</button>
     <button class="tab" class:active={activeTab === "appearance"} on:click={() => switchTab("appearance")}>Appearance</button>
     <button class="tab" class:active={activeTab === "updates"} on:click={() => switchTab("updates")}>Updates</button>
     <button class="tab" class:active={activeTab === "data"} on:click={() => switchTab("data")}>Data</button>
@@ -1992,6 +1994,15 @@
         <button type="button" class="theme-toggle" on:click={loginHamalert} disabled={!hamalert_password.trim()}>Login</button>
       </div>
     </div>
+  </section>
+  </div></div>
+  {/if}
+
+  {#if activeTab === "tags"}
+  <div class="tab-scroll"><div class="tab-content" use:masonry>
+  <section class="settings-section">
+    <h3>Station Tags</h3>
+    <TagManager />
   </section>
   </div></div>
   {/if}

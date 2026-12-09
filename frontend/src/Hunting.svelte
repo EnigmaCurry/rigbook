@@ -5,6 +5,13 @@
   import { parkAward, parkAwardTitle } from "./parkAward.js";
   import ParkDetail from "./ParkDetail.svelte";
   import SkccSkimmer from "./SkccSkimmer.svelte";
+  import TagSkimmers from "./TagSkimmers.svelte";
+  import TagSectionPicker from "./TagSectionPicker.svelte";
+  import CardCall from "./CardCall.svelte";
+  import StationPage from "./StationPage.svelte";
+  import { tick } from "svelte";
+  import { fade } from "svelte/transition";
+  import { zoomFrom, setZoomOrigin, takeZoomOrigin, flashOrigin } from "./zoomOrigin.js";
   import Icon from "@iconify/svelte";
   import iconPause from "@iconify-icons/twemoji/pause-button";
   import iconPlay from "@iconify-icons/twemoji/play-button";
@@ -31,6 +38,115 @@
   let workedTodayKeys = new Set();
   let workedTodayCwKeys = new Set();
   let skimmerBands = [];
+  let tagSkimmers;
+
+  // Per-tag Hunting sections, saved per logbook as JSON:
+  // { order: [tagId...], enabled: [tagId...], deprioritize_pota: bool }
+  const TAG_SECTIONS_KEY = "hunting_tag_sections";
+  let allTags = [];
+  let tagOrder = [];
+  let enabledTagIds = new Set();
+  let deprioritizePota = false;
+  let tagCounts = {};
+  let activatorCount = 0;
+  let tagPrefsLoaded = false;
+
+  $: tagsById = Object.fromEntries(allTags.map(t => [t.id, t]));
+  $: orderedTags = tagOrder.map(id => tagsById[id]).filter(Boolean);
+  $: enabledSections = orderedTags.filter(t => enabledTagIds.has(t.id));
+
+  async function fetchAllTags() {
+    try {
+      const res = await fetch("/api/tags");
+      if (!res.ok) return;
+      allTags = await res.json();
+      // Keep the saved order; append tags created since (alphabetical, as the API returns them)
+      const ids = new Set(allTags.map(t => t.id));
+      const order = tagOrder.filter(id => ids.has(id));
+      for (const t of allTags) if (!order.includes(t.id)) order.push(t.id);
+      tagOrder = order;
+    } catch {}
+  }
+
+  async function loadTagPrefs() {
+    try {
+      const res = await fetch(`/api/settings/${TAG_SECTIONS_KEY}`);
+      if (res.ok) {
+        const data = await res.json();
+        if (data.value) {
+          const saved = JSON.parse(data.value);
+          tagOrder = Array.isArray(saved.order) ? saved.order : [];
+          enabledTagIds = new Set(Array.isArray(saved.enabled) ? saved.enabled : []);
+          deprioritizePota = !!saved.deprioritize_pota;
+        }
+      }
+    } catch {}
+    await fetchAllTags();
+    tagPrefsLoaded = true;
+  }
+
+  async function saveTagPrefs() {
+    if (!tagPrefsLoaded) return;
+    // Drop ids of tags that were deleted
+    const ids = new Set(allTags.map(t => t.id));
+    const value = JSON.stringify({
+      order: tagOrder.filter(id => ids.has(id)),
+      enabled: [...enabledTagIds].filter(id => ids.has(id)),
+      deprioritize_pota: deprioritizePota,
+    });
+    try {
+      await fetch(`/api/settings/${TAG_SECTIONS_KEY}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ value }),
+      });
+    } catch {}
+  }
+
+  function toggleTagSection(id) {
+    if (enabledTagIds.has(id)) enabledTagIds.delete(id);
+    else enabledTagIds.add(id);
+    enabledTagIds = new Set(enabledTagIds);
+    saveTagPrefs();
+  }
+
+  // Station modal: opened from card callsigns so Hunting (spots, scroll
+  // position, new-spot highlights) stays alive underneath.
+  let stationModalCall = null;
+  let stationModalOrigin = null; // spot card the modal zooms from/to
+
+  async function openStationModal(call) {
+    // Switching stations inside an open modal keeps the original card
+    if (!stationModalCall) stationModalOrigin = takeZoomOrigin();
+    stationModalCall = call;
+    await tick();
+    document.querySelector(".station-modal .btn-back")?.focus();
+  }
+
+  function closeStationModal() {
+    stationModalCall = null;
+  }
+
+  // After the zoom back into the card: pulse it and return keyboard focus
+  function onStationModalClosed() {
+    const card = stationModalOrigin;
+    stationModalOrigin = null;
+    if (!card?.isConnected) return;
+    flashOrigin(card);
+    card.querySelector("a.call-link")?.focus({ preventScroll: true });
+  }
+
+  function onWindowKeydown(e) {
+    if (e.key !== "Escape") return;
+    if (stationModalCall) {
+      // Fields inside the station page use Escape themselves
+      const tag = e.target?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      closeStationModal();
+    } else if (modalParkRef) {
+      closeParkModal();
+    }
+  }
 
   // Park modal state
   let modalParkRef = null;
@@ -308,7 +424,16 @@
     } catch {}
   }
 
+  let parkModalOrigin = null; // spot card the park modal zooms from/to
+
+  // Open the park modal from a click on a spot card (zooms out of that card)
+  function openParkModalFrom(e, ref) {
+    setZoomOrigin(e.currentTarget.closest(".card"));
+    openParkModal(ref);
+  }
+
   async function openParkModal(ref) {
+    if (!modalParkRef) parkModalOrigin = takeZoomOrigin();
     modalParkRef = ref;
     modalParkDetail = null;
     modalParkLoading = true;
@@ -328,11 +453,19 @@
     modalParkLoading = false;
   }
 
+  // After the zoom back into the card, pulse it so it's easy to spot
+  function onParkModalClosed() {
+    const card = parkModalOrigin;
+    parkModalOrigin = null;
+    flashOrigin(card);
+  }
+
   function onModalKeydown(e) {
     if (e.key === "Escape") closeParkModal();
   }
 
   export function refreshAwards() {
+    tagSkimmers?.refresh();
     fetchMyParks();
     fetchCallCounts();
     fetchTodayPota();
@@ -341,6 +474,7 @@
 
   onMount(async () => {
     await loadFilters();
+    loadTagPrefs();
     if (potaEnabled) {
       fetchSpots();
       fetchMyParks();
@@ -350,6 +484,7 @@
     fetchCallCounts();
     fetchTodayCw();
     pollInterval = setInterval(() => {
+      fetchAllTags(); // pick up tags created elsewhere (e.g. from the QSO form)
       if (potaEnabled && !paused) fetchSpots();
       if (skccSkimmerEnabled && spotsEnabled) fetchSkimmerBands();
     }, 30000);
@@ -401,8 +536,26 @@
     </div>
   </div>
 
+  {#if spotsEnabled || potaEnabled}
+    <TagSectionPicker
+      tags={orderedTags}
+      enabledIds={enabledTagIds}
+      counts={tagCounts}
+      {potaEnabled}
+      {deprioritizePota}
+      {activatorCount}
+      on:toggle={e => toggleTagSection(e.detail)}
+      on:reorder={e => { tagOrder = e.detail; saveTagPrefs(); }}
+      on:deprioritize={e => { deprioritizePota = e.detail; saveTagPrefs(); }}
+    />
+  {/if}
+
+  {#if spotsEnabled || potaEnabled}
+    <TagSkimmers bind:this={tagSkimmers} bind:counts={tagCounts} bind:activatorCount sections={enabledSections} allTags={orderedTags} {deprioritizePota} filterMode={filterMode} filterBands={filterBands} {potaEnabled} {paused} on:tune on:addqso on:openstation={e => openStationModal(e.detail)} />
+  {/if}
+
   {#if skccSkimmerEnabled && spotsEnabled}
-    <SkccSkimmer filterMode={filterMode} filterBands={filterBands} workedTodayKeys={workedTodayCwKeys} {potaEnabled} {paused} on:tune on:addqso />
+    <SkccSkimmer filterMode={filterMode} filterBands={filterBands} workedTodayKeys={workedTodayCwKeys} {potaEnabled} {paused} on:tune on:addqso on:openstation={e => openStationModal(e.detail)} />
   {/if}
 
   {#if potaEnabled}
@@ -419,23 +572,19 @@
       {#each filteredSpots as spot}
         <div class="card" class:new-spot={newSpotKeys.has(spotKey(spot))} class:worked={workedTodayKeys && isWorkedToday(spot)}>
           <div class="card-header">
-            {#if workedTodayKeys && isWorkedToday(spot)}
-              <span class="activator worked-call" title="Already worked today">{spot.activator}</span>
-            {:else}
-              <!-- svelte-ignore a11y-click-events-have-key-events -->
-              <!-- svelte-ignore a11y-no-static-element-interactions -->
-              <span class="activator clickable" on:click={() => addQsoFromSpot(spot)} title="Add QSO">{spot.activator}</span>
-            {/if}
+            <span class="activator" class:worked-call={workedTodayKeys && isWorkedToday(spot)}>
+              <CardCall call={spot.activator} worked={workedTodayKeys && isWorkedToday(spot)} on:open={e => openStationModal(e.detail)} on:add={() => addQsoFromSpot(spot)} />
+            </span>
             <span class="badge mode">{spot.mode || "?"}</span>
             <span class="badge band" style="background: {bandColor(freqToBand(spot.frequency))}; color: {bandTextColor(freqToBand(spot.frequency))}">{freqToBand(spot.frequency) || "?"}</span>
             {#if myCallCounts[spot.activator]}<span class="call-count" title="{callCountTitle(myCallCounts[spot.activator], spot.activator)}">{callCountEmoji(myCallCounts[spot.activator])}</span>{/if}
           </div>
           <!-- svelte-ignore a11y-click-events-have-key-events -->
           <!-- svelte-ignore a11y-no-static-element-interactions -->
-          <div class="park-name clickable" on:click={() => openParkModal(spot.reference)}>{spot.name || spot.reference}</div>
+          <div class="park-name clickable" on:click={e => openParkModalFrom(e, spot.reference)}>{spot.name || spot.reference}</div>
           <!-- svelte-ignore a11y-click-events-have-key-events -->
           <!-- svelte-ignore a11y-no-static-element-interactions -->
-          <div class="park-ref" title="{myParkQsos[spot.reference] ? parkQsoTitle(myParkQsos[spot.reference], spot.reference) : ''}">{#if myParkQsos[spot.reference]}{parkAward(myParkQsos[spot.reference].count)}{/if}<span class="clickable" on:click={() => openParkModal(spot.reference)}>{spot.reference}</span> — {spot.locationDesc}</div>
+          <div class="park-ref" title="{myParkQsos[spot.reference] ? parkQsoTitle(myParkQsos[spot.reference], spot.reference) : ''}">{#if myParkQsos[spot.reference]}{parkAward(myParkQsos[spot.reference].count)}{/if}<span class="clickable" on:click={e => openParkModalFrom(e, spot.reference)}>{spot.reference}</span> — {spot.locationDesc}</div>
           <div class="card-details">
             <!-- svelte-ignore a11y-click-events-have-key-events -->
             <!-- svelte-ignore a11y-no-static-element-interactions -->
@@ -461,10 +610,10 @@
 {#if modalParkRef}
   <!-- svelte-ignore a11y-click-events-have-key-events -->
   <!-- svelte-ignore a11y-no-static-element-interactions -->
-  <div class="modal-backdrop" on:click={closeParkModal}>
+  <div class="modal-backdrop" on:click={closeParkModal} transition:fade={{ duration: 200 }}>
     <!-- svelte-ignore a11y-click-events-have-key-events -->
     <!-- svelte-ignore a11y-no-static-element-interactions -->
-    <div class="modal-content" on:click|stopPropagation on:keydown={onModalKeydown}>
+    <div class="modal-content" on:click|stopPropagation on:keydown={onModalKeydown} transition:zoomFrom={{ origin: parkModalOrigin }} on:outroend={onParkModalClosed}>
       <button class="modal-close" on:click={closeParkModal}>X</button>
       {#if modalParkLoading}
         <p class="status">Loading park details...</p>
@@ -479,7 +628,26 @@
   </div>
 {/if}
 
-<svelte:window on:keydown={e => { if (modalParkRef && e.key === "Escape") closeParkModal(); }} />
+{#if stationModalCall}
+  <!-- svelte-ignore a11y-click-events-have-key-events -->
+  <!-- svelte-ignore a11y-no-static-element-interactions -->
+  <div class="modal-backdrop" on:click={closeStationModal} transition:fade={{ duration: 200 }}>
+    <!-- Click handler only keeps clicks inside from closing the modal -->
+    <!-- svelte-ignore a11y-click-events-have-key-events -->
+    <!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
+    <div class="modal-content station-modal" role="dialog" aria-modal="true" aria-label="Station {stationModalCall}" on:click|stopPropagation transition:zoomFrom={{ origin: stationModalOrigin }} on:outroend={onStationModalClosed}>
+      <StationPage
+        modal
+        call={stationModalCall}
+        on:back={closeStationModal}
+        on:openstation={e => openStationModal(e.detail)}
+        on:editcontact={e => { closeStationModal(); dispatch("editcontact", e.detail); }}
+      />
+    </div>
+  </div>
+{/if}
+
+<svelte:window on:keydown={onWindowKeydown} />
 
 <style>
   .hunting {
@@ -619,13 +787,6 @@
     font-size: 1rem;
   }
 
-  .activator.clickable {
-    cursor: pointer;
-  }
-
-  .activator.clickable:hover {
-    text-decoration: underline;
-  }
 
 
   .clickable {
@@ -737,6 +898,21 @@
     max-height: 80vh;
     overflow-y: auto;
     position: relative;
+  }
+
+  .modal-content.station-modal {
+    max-width: 1100px;
+    max-height: 88vh;
+    padding: 0.75rem 1.25rem 1rem;
+  }
+
+  /* Pulse on the spot card a station modal just closed back into */
+  :global(.zoom-origin-flash) {
+    animation: zoom-origin-flash 0.9s ease-out;
+  }
+  @keyframes -global-zoom-origin-flash {
+    0% { box-shadow: 0 0 0 3px var(--accent); }
+    100% { box-shadow: 0 0 0 3px transparent; }
   }
 
   .modal-close {

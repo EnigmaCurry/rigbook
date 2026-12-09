@@ -198,3 +198,24 @@ def normalize_contact_fields(
         dxcc = country_to_dxcc(norm_country)
 
     return {"country": norm_country, "state": norm_state, "dxcc": dxcc}
+
+
+def base_callsign(call: str | None) -> str:
+    """Reduce a callsign to the operator's home call.
+
+    Strips portable/mobile suffixes and DX prefixes so that e.g.
+    ``W1ABC/P``, ``W1ABC/7`` and ``VE3/W1ABC`` all map to ``W1ABC``.
+    When a call has several ``/``-separated parts, the longest part that
+    contains both a letter and a digit wins (ties go to the first).
+    """
+    if not call:
+        return ""
+    parts = [p for p in call.strip().upper().split("/") if p]
+    if not parts:
+        return ""
+    candidates = [
+        p for p in parts if any(c.isdigit() for c in p) and any(c.isalpha() for c in p)
+    ]
+    if not candidates:
+        return parts[0]
+    return max(candidates, key=len)

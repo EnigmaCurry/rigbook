@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 
 import httpx
 from rigbook.db import async_session, resolve_setting
+from rigbook.normalize import base_callsign
 
 logger = logging.getLogger("rigbook.spots")
 
@@ -383,12 +384,18 @@ class SpotCache:
         *,
         source: str | None = None,
         callsign: str | None = None,
+        calls: set[str] | None = None,
         mode: str | None = None,
         bands: set[str] | None = None,
         min_freq: float | None = None,
         max_freq: float | None = None,
         limit: int = 200,
     ) -> list[dict]:
+        """Query live spots.
+
+        ``callsign`` is a substring match; ``calls`` keeps only spots whose
+        base callsign (portable suffixes/prefixes stripped) is in the set.
+        """
         cutoff = _time.time() - SPOT_TTL
         async with self._lock:
             live = self._live_entries(cutoff)
@@ -398,6 +405,8 @@ class SpotCache:
         if callsign:
             q = callsign.upper()
             live = [e for e in live if q in e.callsign.upper()]
+        if calls is not None:
+            live = [e for e in live if base_callsign(e.callsign) in calls]
         if mode:
             live = [e for e in live if e.mode.upper() == mode.upper()]
         if bands:

@@ -16,6 +16,7 @@
   import LogbookPicker from "./LogbookPicker.svelte";
   import Welcome from "./Welcome.svelte";
   import SearchResults from "./SearchResults.svelte";
+  import StationPage from "./StationPage.svelte";
   import Query from "./Query.svelte";
   import Achievements from "./Achievements.svelte";
   import { bandColor, bandTextColor } from "./bandColors.js";
@@ -105,7 +106,7 @@
     return (n >= seg.lo + loMargin && n <= seg.hi - hiMargin) ? b.name : "";
   }
 
-  const DUAL_RIGHT_PAGES = new Set(["hunting", "spots", "parks", "notifications", "conditions"]);
+  const DUAL_RIGHT_PAGES = new Set(["hunting", "spots", "parks", "notifications", "conditions", "station"]);
 
   function parseHash() {
     const hash = window.location.hash.slice(1) || "/";
@@ -137,11 +138,17 @@
     if (hash === "/spots" || hash.startsWith("/spots?")) return { page: isWide() ? "dual" : "spots", editId: null, dualRight: "spots" };
     if (hash === "/parks" || hash.startsWith("/parks/")) return { page: isWide() ? "dual" : "parks", editId: null, dualRight: "parks" };
     if (hash === "/notifications") return { page: isWide() ? "dual" : "notifications", editId: null, dualRight: "notifications" };
+    const stationMatch = hash.match(/^\/station\/(.+)$/);
+    if (stationMatch) {
+      let sc = stationMatch[1];
+      try { sc = decodeURIComponent(sc); } catch {}
+      return { page: isWide() ? "dual" : "station", editId: null, dualRight: "station", stationCall: sc.toUpperCase() };
+    }
     // Dual with subpage
     const dualMatch = hash.match(/^\/dual(?:\/(\w+))?$/);
     if (dualMatch) {
       const sub = dualMatch[1] || "hunting";
-      return { page: "dual", editId: null, dualRight: DUAL_RIGHT_PAGES.has(sub) ? sub : "hunting" };
+      return { page: "dual", editId: null, dualRight: DUAL_RIGHT_PAGES.has(sub) && sub !== "station" ? sub : "hunting" };
     }
     const logMatch = hash.match(/^\/log\/(\d+)$/);
     if (logMatch) return { page: isWide() ? "dual" : "add", editId: parseInt(logMatch[1], 10), dualRight: null };
@@ -158,6 +165,7 @@
   let settingsTab = _parsed.settingsTab || null;
   let settingsHighlight = null;
   let searchQuery = _parsed.searchQuery || "";
+  let stationCall = _parsed.stationCall || "";
   let querySql = _parsed.querySql || "";
   let prefill = null;
   let formDirty = false;
@@ -197,6 +205,7 @@
   }
   let dualHunting;
   let dualParks;
+  let dualStation;
   let gridMapValue = "";
   let menuOpen = false;
   let myCallsign = "";
@@ -1079,13 +1088,30 @@
     menuOpen = false;
     navigating = true;
     if (p === "dual") {
-      window.location.hash = `/dual/${dualRightPage}`;
+      window.location.hash = dualRightPage === "station"
+        ? `/station/${encodeURIComponent(stationCall)}`
+        : `/dual/${dualRightPage}`;
     } else {
-      const paths = { hunting: "/hunting", log: "/logbook", add: "/add", grid: "/grid", parks: "/parks", spots: "/spots", query: "/query", export: "/export", search: "/search", notifications: "/notifications", conditions: "/conditions", achievements: "/achievements", settings: settingsTab ? `/settings/${settingsTab}` : "/settings", links: "/links", about: "/about", picker: "/picker" };
+      const paths = { hunting: "/hunting", log: "/logbook", add: "/add", grid: "/grid", parks: "/parks", spots: "/spots", query: "/query", export: "/export", search: "/search", notifications: "/notifications", conditions: "/conditions", achievements: "/achievements", settings: settingsTab ? `/settings/${settingsTab}` : "/settings", links: "/links", about: "/about", picker: "/picker", station: `/station/${encodeURIComponent(stationCall)}` };
       window.location.hash = paths[p] || "/";
     }
     setTimeout(() => { navigating = false; }, 0);
     fetchCallsign();
+  }
+
+  // Station page "Back": return to wherever we came from. If the page was
+  // opened directly (new tab, bookmark) there is no in-app history, so go
+  // to the default page instead of leaving Rigbook.
+  function stationBack() {
+    if (inAppNavs > 0) history.back();
+    else navigate(defaultPage || "log");
+  }
+
+  function openStation(call) {
+    const c = (call || "").trim().toUpperCase();
+    if (!c) return;
+    stationCall = c;
+    navigate("station");
   }
 
   function spotFreqHz(spot) {
@@ -1251,7 +1277,11 @@
     }
   }
 
+  // Hash changes this session = in-app history entries we can go back to
+  let inAppNavs = 0;
+
   async function onHashChange() {
+    inAppNavs++;
     if (navigating) return;
     const parsed = parseHash();
     let p = parsed.page;
@@ -1267,6 +1297,7 @@
     settingsTab = parsed.settingsTab || null;
     searchQuery = parsed.searchQuery || "";
     querySql = parsed.querySql || "";
+    if (parsed.stationCall) stationCall = parsed.stationCall;
     page = p;
     if (parsed.dualRight) {
       if ((parsed.dualRight === "spots" && !spotsEnabled) || (parsed.dualRight === "parks" && !potaEnabled) || (parsed.dualRight === "conditions" && !solarEnabled)) {
@@ -1598,13 +1629,13 @@
   {#if page === "dual"}
     <div class="dual-layout" class:dual-narrow={!wide} class:dragging={draggingSplit} class:dual-reversed={logbookRight}>
       <div class="dual-pane" style="flex: 0 0 {dualSplit}%">
-        <Logbook {wide} {logbookRight} showForm={dualShowForm || !!prefill || !!editId} {prefill} {editId} {vfoFreq} {vfoMode} {vfoPower} bind:formDirty bind:activePark on:addqso={() => { dualShowForm = true; prefill = null; editId = null; }} on:editchange={e => { editId = e.detail; dualShowForm = !!e.detail; }} on:navigate={e => { if (e.detail === "hunting" || e.detail === "log" || e.detail === "back") { prefill = null; editId = null; dualShowForm = false; dualHunting?.refreshAwards(); if (!wide) navigate(dualRightPage); } else navigate(e.detail); }} on:prefillconsumed={() => prefill = null} on:parkschanged={() => dualParks?.refreshParks()} />
+        <Logbook {wide} {logbookRight} showForm={dualShowForm || !!prefill || !!editId} {prefill} {editId} {vfoFreq} {vfoMode} {vfoPower} bind:formDirty bind:activePark on:addqso={() => { dualShowForm = true; prefill = null; editId = null; }} on:editchange={e => { editId = e.detail; dualShowForm = !!e.detail; if (!e.detail) dualStation?.refresh(); }} on:openstation={e => openStation(e.detail)} on:navigate={e => { if (e.detail === "hunting" || e.detail === "log" || e.detail === "back") { prefill = null; editId = null; dualShowForm = false; dualHunting?.refreshAwards(); dualStation?.refresh(); if (!wide) navigate(dualRightPage); } else navigate(e.detail); }} on:prefillconsumed={() => prefill = null} on:parkschanged={() => dualParks?.refreshParks()} />
       </div>
       <!-- svelte-ignore a11y-no-static-element-interactions -->
       <div class="dual-divider" on:mousedown={onDividerDown} on:touchstart={onDividerDown}></div>
       <div class="dual-pane" style="flex: 1">
         {#if dualRightPage === "hunting"}
-          <Hunting bind:this={dualHunting} {potaEnabled} {spotsEnabled} on:tune={e => tuneOnly(e.detail)} on:addqso={e => tuneAndPrefill(e.detail)} />
+          <Hunting bind:this={dualHunting} {potaEnabled} {spotsEnabled} on:tune={e => tuneOnly(e.detail)} on:addqso={e => tuneAndPrefill(e.detail)} on:openstation={e => openStation(e.detail)} on:editcontact={e => { if (formDirty) { alert("Save or cancel your current QSO before editing another."); return; } editId = e.detail; dualShowForm = true; }} />
         {:else if dualRightPage === "spots"}
           <Spots {potaEnabled} on:tune={e => tuneOnly(e.detail)} on:addqso={e => tuneAndPrefill(e.detail)} />
         {:else if dualRightPage === "parks"}
@@ -1613,6 +1644,8 @@
           <Notifications refreshTrigger={notifRefreshTrigger} on:countchange={() => fetchUnreadCount()} on:tune={e => tuneOnly(e.detail)} on:addqso={e => tuneAndPrefill(e.detail)} />
         {:else if dualRightPage === "conditions"}
           <Conditions />
+        {:else if dualRightPage === "station"}
+          <div class="page-content"><StationPage bind:this={dualStation} call={stationCall} on:back={stationBack} on:editcontact={e => { if (formDirty) { alert("Save or cancel your current QSO before editing another."); return; } editId = e.detail; dualShowForm = true; }} /></div>
         {/if}
       </div>
     </div>
@@ -1627,9 +1660,11 @@
     {#if page === "log"}
       <Logbook showForm={false} {vfoFreq} {vfoMode} {vfoPower} on:editchange={e => { editId = e.detail; navigate("add"); window.location.hash = `/log/${e.detail}`; }} on:navigate={e => navigate(e.detail)} />
     {:else if page === "add"}
-      <Logbook showForm={true} {editId} {prefill} {vfoFreq} {vfoMode} {vfoPower} bind:formDirty bind:activePark on:editchange={e => { editId = e.detail; window.location.hash = e.detail ? `/log/${e.detail}` : "/add"; }} on:navigate={e => navigate(e.detail)} on:prefillconsumed={() => prefill = null} on:parkschanged={() => dualParks?.refreshParks()} />
+      <Logbook showForm={true} {editId} {prefill} {vfoFreq} {vfoMode} {vfoPower} bind:formDirty bind:activePark on:openstation={e => openStation(e.detail)} on:editchange={e => { editId = e.detail; window.location.hash = e.detail ? `/log/${e.detail}` : "/add"; }} on:navigate={e => navigate(e.detail)} on:prefillconsumed={() => prefill = null} on:parkschanged={() => dualParks?.refreshParks()} />
     {:else if page === "hunting"}
-      <Hunting {potaEnabled} {spotsEnabled} on:tune={e => tuneOnly(e.detail)} on:addqso={e => tuneAndPrefill(e.detail)} />
+      <Hunting {potaEnabled} {spotsEnabled} on:tune={e => tuneOnly(e.detail)} on:addqso={e => tuneAndPrefill(e.detail)} on:openstation={e => openStation(e.detail)} on:editcontact={e => { editId = e.detail; navigate("add"); window.location.hash = `/log/${e.detail}`; }} />
+    {:else if page === "station"}
+      <StationPage call={stationCall} on:back={stationBack} on:editcontact={e => { editId = e.detail; navigate("add"); window.location.hash = `/log/${e.detail}`; }} />
     {:else if page === "search"}
       <SearchResults initialQuery={searchQuery} on:editcontact={e => { editId = e.detail; navigate("add"); window.location.hash = `/log/${e.detail}`; }} />
     {:else if page === "query"}

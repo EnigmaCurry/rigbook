@@ -3,6 +3,7 @@
   import Autocomplete from "./Autocomplete.svelte";
   import GridMap from "./GridMap.svelte";
   import ParkDetail from "./ParkDetail.svelte";
+  import StationTags from "./StationTags.svelte";
   import { bandColor, bandTextColor } from "./bandColors.js";
   import { parkAward, parkAwardTitle } from "./parkAward.js";
   import { countryFlag, prefixFromRef } from "./countryFlag.js";
@@ -239,6 +240,9 @@
     datePartOff !== editOriginal.datePartOff ||
     timePartOff !== editOriginal.timePartOff
   );
+  // Tag text typed on the station tag field but never added
+  let pendingTag = "";
+
   $: missingFields = [
     !call.trim() && "Call",
     !freq.trim() && "Freq",
@@ -912,7 +916,7 @@
   }
 
   async function saveEdit() {
-    if (!editingId) return;
+    if (!editingId || pendingTag) return;
     submitting = true;
     errorMsg = "";
     try {
@@ -997,6 +1001,7 @@
   }
 
   async function submitContact() {
+    if (pendingTag) return;
     const required = { call, freq, mode };
     const missing = Object.entries(required).filter(([, v]) => !v || !String(v).trim());
     if (missing.length) {
@@ -1180,7 +1185,7 @@
 <div class="logbook-layout">
 {#if showForm}
 <form on:submit|preventDefault={editingId ? saveEdit : submitContact} on:input={() => { if (!editingId) userTouched = true; }} on:keydown={e => { if (e.key === "Enter" && e.target.tagName !== "TEXTAREA") e.preventDefault(); if (e.key === "Escape") { e.target.blur(); if (editingId) cancelEdit(); else { dispatch("navigate", "back"); clearForm(); } } }}>
-  <h3 class="form-heading">{editingId ? "Edit QSO" : "New QSO"}{#if call.trim()} <a class="form-callsign-text" href="https://www.qrz.com/db/{call.trim().toUpperCase()}" target="_blank" rel="noopener" title="View {call.trim().toUpperCase()} on QRZ.com">{call.trim().toUpperCase()}</a>{/if}{#if callCountryCode} <span class="form-callsign-flag">{countryFlag(callCountryCode)}</span>{/if}{#if editingId} <span class="prev-contact">({relativeTime(`${datePart}T${timePart || "00:00:00"}Z`)})</span>{:else if prevContactCount > 0} <span class="prev-contact">(contacted {prevContactCount} time{prevContactCount === 1 ? "" : "s"} before)</span>{/if}</h3>
+  <h3 class="form-heading">{editingId ? "Edit QSO" : "New QSO"}{#if call.trim()} <a class="form-callsign-text" href="#/station/{encodeURIComponent(call.trim().toUpperCase())}" on:click|preventDefault={() => dispatch("openstation", call.trim().toUpperCase())} title="Open station page for {call.trim().toUpperCase()}">{call.trim().toUpperCase()}</a>{/if}{#if callCountryCode} <span class="form-callsign-flag">{countryFlag(callCountryCode)}</span>{/if}{#if editingId} <span class="prev-contact">({relativeTime(`${datePart}T${timePart || "00:00:00"}Z`)})</span>{:else if prevContactCount > 0} <span class="prev-contact">(contacted {prevContactCount} time{prevContactCount === 1 ? "" : "s"} before)</span>{/if}</h3>
   <div class="form-row">
     <div class="field" class:changed={orig && call !== orig.call} class:missing={!call.trim()}>
       <label for="call">Call *</label>
@@ -1343,6 +1348,8 @@
     </div>
   </div>
 
+  <StationTags {call} bind:pendingTag />
+
   <div class="form-row">
     <div class="field wide" class:changed={orig && notes !== orig.notes}>
       <label for="notes">Notes (private)</label>
@@ -1351,7 +1358,7 @@
   </div>
 
   <div class="form-row">
-    <button type="submit" disabled={submitting || !call.trim() || !freq.trim() || !mode.trim() || !editHasChanges}>
+    <button type="submit" disabled={submitting || !call.trim() || !freq.trim() || !mode.trim() || !editHasChanges || !!pendingTag}>
       {#if editingId}
         {submitting ? "Saving..." : "Save Edit"}
       {:else}
@@ -1366,6 +1373,8 @@
     {/if}
     {#if missingFields.length}
       <span class="error">Required: {missingFields.join(", ")}</span>
+    {:else if pendingTag}
+      <span class="error">Add or clear the tag “{pendingTag}” first</span>
     {:else if errorMsg}
       <span class="error">{errorMsg}</span>
     {/if}
