@@ -75,6 +75,15 @@
     contactsLoading = false;
   }
 
+  // Escape goes back, unless typing in a field (fields use Escape themselves)
+  function onWindowKeydown(e) {
+    if (e.key !== "Escape" || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey) return;
+    const tag = e.target?.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.target?.isContentEditable) return;
+    if (document.querySelector(".modal-backdrop")) return; // let open modals handle it
+    dispatch("back");
+  }
+
   /** Reload the QSO list (e.g. after a QSO was edited elsewhere). */
   export function refresh() {
     if (base) loadContacts(base);
@@ -136,9 +145,12 @@
   $: qslMethods = qrz ? [qrz.lotw && "LoTW", qrz.eqsl && "eQSL", qrz.mail_qsl && "Paper"].filter(Boolean) : [];
 </script>
 
+<svelte:window on:keydown={onWindowKeydown} />
+
 <div class="station-page">
   <header class="head">
     <div class="title">
+      <button type="button" class="btn-back" on:click={() => dispatch("back")} title="Back (Esc)">← Back</button>
       <h2>{base}</h2>
       {#if qrz?.name}
         <span class="op-name">{qrz.name}{#if qrz.nickname && !qrz.name.includes(qrz.nickname)} “{qrz.nickname}”{/if}</span>
@@ -297,6 +309,12 @@
     font-size: 1.6rem;
     color: var(--accent-callsign, var(--accent));
     letter-spacing: 0.03em;
+  }
+  .btn-back {
+    align-self: center;
+    font-size: 0.85rem;
+    padding: 0.25rem 0.65rem;
+    margin-right: 0.25rem;
   }
   .op-name {
     font-size: 1.05rem;

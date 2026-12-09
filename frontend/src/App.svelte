@@ -1099,6 +1099,14 @@
     fetchCallsign();
   }
 
+  // Station page "Back": return to wherever we came from. If the page was
+  // opened directly (new tab, bookmark) there is no in-app history, so go
+  // to the default page instead of leaving Rigbook.
+  function stationBack() {
+    if (inAppNavs > 0) history.back();
+    else navigate(defaultPage || "log");
+  }
+
   function openStation(call) {
     const c = (call || "").trim().toUpperCase();
     if (!c) return;
@@ -1269,7 +1277,11 @@
     }
   }
 
+  // Hash changes this session = in-app history entries we can go back to
+  let inAppNavs = 0;
+
   async function onHashChange() {
+    inAppNavs++;
     if (navigating) return;
     const parsed = parseHash();
     let p = parsed.page;
@@ -1633,7 +1645,7 @@
         {:else if dualRightPage === "conditions"}
           <Conditions />
         {:else if dualRightPage === "station"}
-          <div class="page-content"><StationPage bind:this={dualStation} call={stationCall} on:editcontact={e => { if (formDirty) { alert("Save or cancel your current QSO before editing another."); return; } editId = e.detail; dualShowForm = true; }} /></div>
+          <div class="page-content"><StationPage bind:this={dualStation} call={stationCall} on:back={stationBack} on:editcontact={e => { if (formDirty) { alert("Save or cancel your current QSO before editing another."); return; } editId = e.detail; dualShowForm = true; }} /></div>
         {/if}
       </div>
     </div>
@@ -1652,7 +1664,7 @@
     {:else if page === "hunting"}
       <Hunting {potaEnabled} {spotsEnabled} on:tune={e => tuneOnly(e.detail)} on:addqso={e => tuneAndPrefill(e.detail)} on:openstation={e => openStation(e.detail)} />
     {:else if page === "station"}
-      <StationPage call={stationCall} on:editcontact={e => { editId = e.detail; navigate("add"); window.location.hash = `/log/${e.detail}`; }} />
+      <StationPage call={stationCall} on:back={stationBack} on:editcontact={e => { editId = e.detail; navigate("add"); window.location.hash = `/log/${e.detail}`; }} />
     {:else if page === "search"}
       <SearchResults initialQuery={searchQuery} on:editcontact={e => { editId = e.detail; navigate("add"); window.location.hash = `/log/${e.detail}`; }} />
     {:else if page === "query"}
