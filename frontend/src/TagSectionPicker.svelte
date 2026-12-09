@@ -1,7 +1,7 @@
 <script>
   // Tag chips on the Hunting page: click to show/hide a tag's section,
   // drag (mouse or touch) or Alt+Arrow to reorder sections.
-  import { createEventDispatcher } from "svelte";
+  import { createEventDispatcher, onDestroy } from "svelte";
   import { tagColor, tagStyle } from "./tagColors.js";
 
   /** All tags in section order: [{id, name, color}, ...] */
@@ -17,7 +17,12 @@
   const dispatch = createEventDispatcher();
 
   // Pointer drag state. `order` is the working order while dragging.
-  let drag = null; // { id, x, y, moved }
+  //
+  // Move/up are tracked on the window, not the chip: the chips are re-ordered
+  // in the DOM while dragging, and moving the dragged chip drops any pointer
+  // capture on it. With chip-level handlers, releasing anywhere but over a
+  // chip was missed and the new order was never committed.
+  let drag = null; // { id, pointerId, x, y, moved }
   let order = null;
   let suppressClick = false;
 
@@ -25,13 +30,25 @@
   $: shown = order ? order.map(id => byId[id]).filter(Boolean) : tags;
 
   function onPointerDown(e, tag) {
-    if (e.button !== 0) return;
-    drag = { id: tag.id, x: e.clientX, y: e.clientY, moved: false };
-    e.currentTarget.setPointerCapture(e.pointerId);
+    if (e.button !== 0 || drag) return;
+    drag = { id: tag.id, pointerId: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerCancel);
+    window.addEventListener("blur", onPointerUp);
+  }
+
+  function stopListening() {
+    window.removeEventListener("pointermove", onPointerMove);
+    window.removeEventListener("pointerup", onPointerUp);
+    window.removeEventListener("pointercancel", onPointerCancel);
+    window.removeEventListener("blur", onPointerUp);
   }
 
   function onPointerMove(e) {
-    if (!drag) return;
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    // Button released somewhere we didn't hear about (e.g. outside the window)
+    if (e.pointerType === "mouse" && e.buttons === 0) { onPointerUp(); return; }
     if (!drag.moved) {
       if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
       drag.moved = true;
@@ -51,21 +68,31 @@
     if (ids.join() !== order.join()) order = ids;
   }
 
-  function onPointerUp() {
-    if (!drag) return;
+  // End of drag: commit the order wherever the pointer was released.
+  function onPointerUp(e) {
+    if (!drag || (e?.pointerId !== undefined && e.pointerId !== drag.pointerId)) return;
     const moved = drag.moved;
     drag = null;
+    stopListening();
     if (moved) {
+      // Swallow the click that may follow this pointerup on a chip, but only
+      // that one: clear on the next tick so a later real click still works.
       suppressClick = true;
+      setTimeout(() => { suppressClick = false; }, 0);
       if (order && order.join() !== tags.map(t => t.id).join()) dispatch("reorder", order);
-      order = null;
     }
-  }
-
-  function onPointerCancel() {
-    drag = null;
     order = null;
   }
+
+  // Browser took over the gesture: abandon the drag, keep the old order.
+  function onPointerCancel(e) {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    drag = null;
+    order = null;
+    stopListening();
+  }
+
+  onDestroy(stopListening);
 
   function onClick(tag) {
     if (suppressClick) { suppressClick = false; return; }
@@ -104,9 +131,6 @@
           on:click={() => onClick(tag)}
           on:keydown={e => onKeydown(e, tag)}
           on:pointerdown={e => onPointerDown(e, tag)}
-          on:pointermove={onPointerMove}
-          on:pointerup={onPointerUp}
-          on:pointercancel={onPointerCancel}
         >
           {#if enabledIds.has(tag.id)}<span class="check" aria-hidden="true">✓</span>{/if}{tag.name}<span class="count" class:zero={!counts[tag.id]}>{counts[tag.id] || 0}</span>
         </button>
