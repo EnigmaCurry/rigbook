@@ -8,6 +8,8 @@
   import TagSkimmers from "./TagSkimmers.svelte";
   import TagSectionPicker from "./TagSectionPicker.svelte";
   import CardCall from "./CardCall.svelte";
+  import StationPage from "./StationPage.svelte";
+  import { tick } from "svelte";
   import Icon from "@iconify/svelte";
   import iconPause from "@iconify-icons/twemoji/pause-button";
   import iconPlay from "@iconify-icons/twemoji/play-button";
@@ -104,6 +106,32 @@
     else enabledTagIds.add(id);
     enabledTagIds = new Set(enabledTagIds);
     saveTagPrefs();
+  }
+
+  // Station modal: opened from card callsigns so Hunting (spots, scroll
+  // position, new-spot highlights) stays alive underneath.
+  let stationModalCall = null;
+
+  async function openStationModal(call) {
+    stationModalCall = call;
+    await tick();
+    document.querySelector(".station-modal .btn-back")?.focus();
+  }
+
+  function closeStationModal() {
+    stationModalCall = null;
+  }
+
+  function onWindowKeydown(e) {
+    if (e.key !== "Escape") return;
+    if (stationModalCall) {
+      // Fields inside the station page use Escape themselves
+      const tag = e.target?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      closeStationModal();
+    } else if (modalParkRef) {
+      closeParkModal();
+    }
   }
 
   // Park modal state
@@ -493,11 +521,11 @@
   {/if}
 
   {#if spotsEnabled || potaEnabled}
-    <TagSkimmers bind:this={tagSkimmers} bind:counts={tagCounts} bind:activatorCount sections={enabledSections} allTags={orderedTags} {deprioritizePota} filterMode={filterMode} filterBands={filterBands} {potaEnabled} {paused} on:tune on:addqso on:openstation />
+    <TagSkimmers bind:this={tagSkimmers} bind:counts={tagCounts} bind:activatorCount sections={enabledSections} allTags={orderedTags} {deprioritizePota} filterMode={filterMode} filterBands={filterBands} {potaEnabled} {paused} on:tune on:addqso on:openstation={e => openStationModal(e.detail)} />
   {/if}
 
   {#if skccSkimmerEnabled && spotsEnabled}
-    <SkccSkimmer filterMode={filterMode} filterBands={filterBands} workedTodayKeys={workedTodayCwKeys} {potaEnabled} {paused} on:tune on:addqso on:openstation />
+    <SkccSkimmer filterMode={filterMode} filterBands={filterBands} workedTodayKeys={workedTodayCwKeys} {potaEnabled} {paused} on:tune on:addqso on:openstation={e => openStationModal(e.detail)} />
   {/if}
 
   {#if potaEnabled}
@@ -515,7 +543,7 @@
         <div class="card" class:new-spot={newSpotKeys.has(spotKey(spot))} class:worked={workedTodayKeys && isWorkedToday(spot)}>
           <div class="card-header">
             <span class="activator" class:worked-call={workedTodayKeys && isWorkedToday(spot)}>
-              <CardCall call={spot.activator} worked={workedTodayKeys && isWorkedToday(spot)} on:open={e => dispatch("openstation", e.detail)} on:add={() => addQsoFromSpot(spot)} />
+              <CardCall call={spot.activator} worked={workedTodayKeys && isWorkedToday(spot)} on:open={e => openStationModal(e.detail)} on:add={() => addQsoFromSpot(spot)} />
             </span>
             <span class="badge mode">{spot.mode || "?"}</span>
             <span class="badge band" style="background: {bandColor(freqToBand(spot.frequency))}; color: {bandTextColor(freqToBand(spot.frequency))}">{freqToBand(spot.frequency) || "?"}</span>
@@ -570,7 +598,26 @@
   </div>
 {/if}
 
-<svelte:window on:keydown={e => { if (modalParkRef && e.key === "Escape") closeParkModal(); }} />
+{#if stationModalCall}
+  <!-- svelte-ignore a11y-click-events-have-key-events -->
+  <!-- svelte-ignore a11y-no-static-element-interactions -->
+  <div class="modal-backdrop" on:click={closeStationModal}>
+    <!-- Click handler only keeps clicks inside from closing the modal -->
+    <!-- svelte-ignore a11y-click-events-have-key-events -->
+    <!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
+    <div class="modal-content station-modal" role="dialog" aria-modal="true" aria-label="Station {stationModalCall}" on:click|stopPropagation>
+      <StationPage
+        modal
+        call={stationModalCall}
+        on:back={closeStationModal}
+        on:openstation={e => openStationModal(e.detail)}
+        on:editcontact={e => { closeStationModal(); dispatch("editcontact", e.detail); }}
+      />
+    </div>
+  </div>
+{/if}
+
+<svelte:window on:keydown={onWindowKeydown} />
 
 <style>
   .hunting {
@@ -821,6 +868,12 @@
     max-height: 80vh;
     overflow-y: auto;
     position: relative;
+  }
+
+  .modal-content.station-modal {
+    max-width: 1100px;
+    max-height: 88vh;
+    padding: 0.75rem 1.25rem 1rem;
   }
 
   .modal-close {

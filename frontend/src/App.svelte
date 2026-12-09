@@ -1635,7 +1635,7 @@
       <div class="dual-divider" on:mousedown={onDividerDown} on:touchstart={onDividerDown}></div>
       <div class="dual-pane" style="flex: 1">
         {#if dualRightPage === "hunting"}
-          <Hunting bind:this={dualHunting} {potaEnabled} {spotsEnabled} on:tune={e => tuneOnly(e.detail)} on:addqso={e => tuneAndPrefill(e.detail)} on:openstation={e => openStation(e.detail)} />
+          <Hunting bind:this={dualHunting} {potaEnabled} {spotsEnabled} on:tune={e => tuneOnly(e.detail)} on:addqso={e => tuneAndPrefill(e.detail)} on:openstation={e => openStation(e.detail)} on:editcontact={e => { if (formDirty) { alert("Save or cancel your current QSO before editing another."); return; } editId = e.detail; dualShowForm = true; }} />
         {:else if dualRightPage === "spots"}
           <Spots {potaEnabled} on:tune={e => tuneOnly(e.detail)} on:addqso={e => tuneAndPrefill(e.detail)} />
         {:else if dualRightPage === "parks"}
@@ -1662,7 +1662,7 @@
     {:else if page === "add"}
       <Logbook showForm={true} {editId} {prefill} {vfoFreq} {vfoMode} {vfoPower} bind:formDirty bind:activePark on:openstation={e => openStation(e.detail)} on:editchange={e => { editId = e.detail; window.location.hash = e.detail ? `/log/${e.detail}` : "/add"; }} on:navigate={e => navigate(e.detail)} on:prefillconsumed={() => prefill = null} on:parkschanged={() => dualParks?.refreshParks()} />
     {:else if page === "hunting"}
-      <Hunting {potaEnabled} {spotsEnabled} on:tune={e => tuneOnly(e.detail)} on:addqso={e => tuneAndPrefill(e.detail)} on:openstation={e => openStation(e.detail)} />
+      <Hunting {potaEnabled} {spotsEnabled} on:tune={e => tuneOnly(e.detail)} on:addqso={e => tuneAndPrefill(e.detail)} on:openstation={e => openStation(e.detail)} on:editcontact={e => { editId = e.detail; navigate("add"); window.location.hash = `/log/${e.detail}`; }} />
     {:else if page === "station"}
       <StationPage call={stationCall} on:back={stationBack} on:editcontact={e => { editId = e.detail; navigate("add"); window.location.hash = `/log/${e.detail}`; }} />
     {:else if page === "search"}

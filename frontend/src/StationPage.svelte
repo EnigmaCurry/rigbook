@@ -6,6 +6,10 @@
   import StationTags from "./StationTags.svelte";
 
   export let call = "";
+  /** Shown in a modal (Hunting): "Close" instead of "Back", a link to the
+   *  full page, and station links switch the modal instead of navigating.
+   *  Escape is left to the modal's owner. */
+  export let modal = false;
 
   const dispatch = createEventDispatcher();
 
@@ -150,7 +154,7 @@
 <div class="station-page">
   <header class="head">
     <div class="title">
-      <button type="button" class="btn-back" on:click={() => dispatch("back")} title="Back (Esc)">← Back</button>
+      <button type="button" class="btn-back" on:click={() => dispatch("back")} title="{modal ? 'Close' : 'Back'} (Esc)">{modal ? "✕ Close" : "← Back"}</button>
       <h2>{base}</h2>
       {#if qrz?.name}
         <span class="op-name">{qrz.name}{#if qrz.nickname && !qrz.name.includes(qrz.nickname)} “{qrz.nickname}”{/if}</span>
@@ -160,6 +164,7 @@
       <button type="button" class="btn-small" on:click={async () => { await loadQrz(base, true); loadContacts(base); }} disabled={qrzLoading} title="Fetch fresh data from QRZ (ignores the 7-day cache)">
         {qrzLoading ? "Loading…" : "Refresh QRZ"}
       </button>
+      {#if modal}<a class="ext" href="#/station/{encodeURIComponent(base)}" title="Open {base} as a full page">Full page</a>{/if}
       <a class="ext" href="https://www.qrz.com/db/{base}" target="_blank" rel="noopener">QRZ.com ↗</a>
     </div>
   </header>
@@ -167,7 +172,7 @@
   {#if movedTo}
     <p class="banner">
       QRZ lists {base} under <strong>{movedTo}</strong>. Tags and notes are kept per callsign;
-      <a href="#/station/{encodeURIComponent(movedTo)}">open {movedTo}</a> for the current station.
+      <a href="#/station/{encodeURIComponent(movedTo)}" on:click={e => { if (modal) { e.preventDefault(); dispatch("openstation", movedTo); } }}>open {movedTo}</a> for the current station.
       QSOs under both calls are shown below either way.
     </p>
   {/if}
