@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.4.1 — 2026-12-09
+
+- Bulk tagging in Settings → Tags: paste a list of callsigns (or load a .txt/.csv file, such as a club roster) and tag them all at once. Names, member numbers and other non-callsign entries are skipped, and portable calls like W1ABC/P count as W1ABC
+- Optionally remove the chosen tags from every station not in the list, so the list becomes the tag's exact membership
+- Preview before applying: per-tag counts of stations to add, already tagged, and the exact stations that would lose the tag. Missing tags are created on apply
+
 ## v0.4.0 — 2026-12-08
 
 - Station tags and notes: tag any callsign (e.g. a club like LICW) and keep private notes about the operator, separate from individual QSOs. Add tags right from the QSO form. Tags typed but not added are flagged instead of silently dropped
