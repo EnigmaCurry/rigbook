@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.4.0 — 2026-12-08
+
+- Station tags and notes: tag any callsign (e.g. a club like LICW) and keep private notes about the operator, separate from individual QSOs. Add tags right from the QSO form. Tags typed but not added are flagged instead of silently dropped
+- Station page: click a callsign to see QRZ details (photo, location, license, QSL methods), your tags and notes, a summary, and every QSO with that station, including QSOs logged under their previous callsigns (QRZ aliases). Includes a Back button and Refresh QRZ
+- Hunting page tag sections: turn tags on like band filters to give each its own section of live RBN/HamAlert and POTA spots. Drag the chips to reorder sections. Every chip shows a live spot count
+- "Activators only in POTA" option on the Hunting page: tagged stations who are activating a park show only in the POTA list, with a count of how many are hidden
+- Callsigns on Hunting cards open the station in a modal that zooms out of the spot card (the park modal zooms too), so the spot list doesn't reload. Start a QSO with the new "+" button
+- Tag colors: each tag gets a color from its name, which you can override. Manage tags in the new Settings → Tags tab
+- QRZ lookups keep more details (nickname, county, license class, photo, QSL info, aliases)
+
 ## v0.3.3 — 2026-09-08
 
 - Fix IC-7300 (and other Icom rigs) passband filter resetting to filter 1 when tuning to a skimmer/POTA spot in the same mode already selected on the rig
